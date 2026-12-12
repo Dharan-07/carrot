@@ -1,0 +1,178 @@
+import { execFile } from "node:child_process";
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { join, relative } from "node:path";
+import { promisify } from "node:util";
+import { readSafeSourceFile, type SourceFile } from "../utils/safe-file-reader.js";
+
+const execFileAsync = promisify(execFile);
+
+export type ScannedFile = SourceFile;
+
+export interface RepositoryScanResult {
+  rootPath: string;
+  files: ScannedFile[];
+}
+
+const IGNORED_DIRECTORIES = new Set([
+  "node_modules",
+  "dist",
+  "build",
+  ".git"
+]);
+
+function normalizeToPosix(filePath: string): string {
+  return filePath.replaceAll("\\", "/");
+}
+
+function hasIgnoredSegment(relativePath: string): boolean {
+  const segments = normalizeToPosix(relativePath).split("/");
+  return segments.some((segment) => IGNORED_DIRECTORIES.has(segment));
+}
+
+function compileGitignorePatterns(content: string): RegExp[] {
+  const patterns: RegExp[] = [];
+
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#") || line.startsWith("!")) {
+      continue;
+    }
+
+    const anchored = line.startsWith("/");
+    const dirOnly = line.endsWith("/");
+    const trimmed = line.replace(/^\/+/, "").replace(/\/+$/, "");
+    if (!trimmed) {
+      continue;
+    }
+
+    const escaped = trimmed
+      .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+      .replace(/\*\*/g, "__DOUBLE_STAR__")
+      .replace(/\*/g, "[^/]*")
+      .replace(/__DOUBLE_STAR__/g, ".*")
+      .replace(/\?/g, "[^/]");
+
+    const prefix = anchored || trimmed.includes("/") ? "^" : "(?:^|/)";
+    const suffix = dirOnly ? "(?:/|$)" : "(?:/.*)?$";
+    patterns.push(new RegExp(`${prefix}${escaped}${suffix}`));
+  }
+
+  return patterns;
+}
+
+async function loadGitignoreMatchers(rootPath: string): Promise<RegExp[]> {
+  try {
+    const content = await readFile(join(rootPath, ".gitignore"), "utf8");
+    return compileGitignorePatterns(content);
+  } catch {
+    return [];
+  }
+}
+
+function isGitignored(relativePath: string, matchers: RegExp[]): boolean {
+  const posixPath = normalizeToPosix(relativePath);
+  return matchers.some((pattern) => pattern.test(posixPath));
+}
+
+async function walkDirectoryFallback(
+  rootPath: string,
+  currentDir: string,
+  gitignoreMatchers: RegExp[],
+  collectedPaths: string[]
+): Promise<void> {
+  let entries;
+  try {
+    entries = await readdir(currentDir, { withFileTypes: true });
+  } catch {
+    // Skip inaccessible directories.
+    return;
+  }
+
+  for (const entry of entries) {
+    if (entry.isSymbolicLink()) {
+      continue;
+    }
+
+    const fullPath = join(currentDir, entry.name);
+    const relPath = normalizeToPosix(relative(rootPath, fullPath));
+
+    if (hasIgnoredSegment(relPath) || isGitignored(relPath, gitignoreMatchers)) {
+      continue;
+    }
+
+    if (entry.isDirectory()) {
+      await walkDirectoryFallback(rootPath, fullPath, gitignoreMatchers, collectedPaths);
+    } else if (entry.isFile()) {
+      collectedPaths.push(relPath);
+    }
+  }
+}
+
+async function listCandidateFiles(rootPath: string): Promise<string[]> {
+  try {
+    const { stdout } = await execFileAsync(
+      "git",
+      ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+      { cwd: rootPath, encoding: "utf8" }
+    );
+
+    return stdout
+      .split("\0")
+      .filter(Boolean)
+      .map(normalizeToPosix)
+      .filter((filePath) => !hasIgnoredSegment(filePath));
+  } catch {
+    const gitignoreMatchers = await loadGitignoreMatchers(rootPath);
+    const collectedPaths: string[] = [];
+    await walkDirectoryFallback(rootPath, rootPath, gitignoreMatchers, collectedPaths);
+    return collectedPaths;
+  }
+}
+
+/**
+ * Discovers the repository root for `targetPath` using Git if available,
+ * otherwise resolving `targetPath` itself.
+ */
+export async function discoverRepositoryRoot(targetPath: string): Promise<string> {
+  const info = await stat(targetPath);
+  if (!info.isDirectory()) {
+    throw new Error(`Target path is not a directory: ${targetPath}`);
+  }
+
+  try {
+    const { stdout } = await execFileAsync(
+      "git",
+      ["rev-parse", "--show-toplevel"],
+      { cwd: targetPath, encoding: "utf8" }
+    );
+    return await realpath(stdout.trim());
+  } catch {
+    return await realpath(targetPath);
+  }
+}
+
+/**
+ * Scans a repository and returns all eligible, safely readable source files.
+ */
+export async function scanRepository(
+  targetPath: string
+): Promise<RepositoryScanResult> {
+  const rootPath = await discoverRepositoryRoot(targetPath);
+  const candidatePaths = await listCandidateFiles(rootPath);
+
+  const files: ScannedFile[] = [];
+
+  for (const filePath of candidatePaths) {
+    const file = await readSafeSourceFile(rootPath, filePath);
+    if (file !== null) {
+      files.push(file);
+    }
+  }
+
+  files.sort((a, b) => a.path.localeCompare(b.path));
+
+  return {
+    rootPath,
+    files
+  };
+}

@@ -32,15 +32,17 @@
 
 **Objective:** Allow Carrot to understand an entire repository.
 
-- [ ] Discover repository root.
-- [ ] Recursively scan source files.
-- [ ] Ignore `node_modules`, `dist`, `build` and `.git`.
-- [ ] Respect `.gitignore`.
-- [ ] Filter supported extensions.
-- [ ] Add file-size limits.
-- [ ] Detect binary files.
-- [ ] Handle inaccessible files.
-- [ ] Add scanner tests.
+- [x] Discover repository root.
+- [x] Recursively scan source files.
+- [x] Ignore `node_modules`, `dist`, `build` and `.git`.
+- [x] Respect `.gitignore`.
+- [x] Filter supported extensions.
+- [x] Add file-size limits.
+- [x] Detect binary files.
+- [x] Handle inaccessible files.
+- [x] Add scanner tests.
+
+**Status:** Completed.
 
 **Expected output:** A collection of eligible source files and their contents.
 

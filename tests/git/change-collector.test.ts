@@ -35,8 +35,8 @@ describe("collectGitChanges", () => {
   });
 
   afterEach(() => {
-    rmSync(repositoryPath, { recursive: true, force: true });
-    rmSync(nonGitPath, { recursive: true, force: true });
+    rmSync(repositoryPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    rmSync(nonGitPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   it("returns empty diffs and no untracked files in a clean repository", async () => {
