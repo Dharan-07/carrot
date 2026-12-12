@@ -1,0 +1,168 @@
+# CARROT — Technical Roadmap
+
+**Local AI Code Reviewer & Autonomous Test Engineer**
+
+---
+
+## Phase 1 — Foundation and Git Integration
+
+**Objective:** Build a reliable input collection layer.
+
+- [x] Initialize TypeScript project.
+- [x] Configure TypeScript.
+- [x] Configure Vitest.
+- [x] Create Git diff provider.
+- [x] Collect staged changes.
+- [x] Collect unstaged changes.
+- [x] Detect untracked files.
+- [x] Read supported untracked files.
+- [x] Add file-size limits.
+- [x] Reject binary files.
+- [x] Add path traversal protections.
+- [x] Write unit tests for Git provider.
+- [x] Write unit tests for untracked reader.
+- [x] Create unified change collector.
+- [x] Add integration tests for change collector.
+
+**Status:** Completed.
+
+---
+
+## Phase 2 — Repository Scanner
+
+**Objective:** Allow Carrot to understand an entire repository.
+
+- [ ] Discover repository root.
+- [ ] Recursively scan source files.
+- [ ] Ignore `node_modules`, `dist`, `build` and `.git`.
+- [ ] Respect `.gitignore`.
+- [ ] Filter supported extensions.
+- [ ] Add file-size limits.
+- [ ] Detect binary files.
+- [ ] Handle inaccessible files.
+- [ ] Add scanner tests.
+
+**Expected output:** A collection of eligible source files and their contents.
+
+---
+
+## Phase 3 — CLI and Review Orchestration
+
+**Objective:** Make Carrot usable through terminal commands.
+
+- [ ] Configure Commander.
+- [ ] Implement `carrot review --diff`.
+- [ ] Implement `carrot review --all`.
+- [ ] Validate command arguments.
+- [ ] Implement review orchestrator.
+- [ ] Connect Git provider.
+- [ ] Connect repository scanner.
+- [ ] Add terminal progress and error messages.
+
+---
+
+## Phase 4 — Ollama Integration
+
+**Objective:** Connect Carrot to local LLM inference.
+
+- [ ] Understand Ollama API.
+- [ ] Implement Ollama HTTP client.
+- [ ] Check Ollama availability.
+- [ ] Select models dynamically.
+- [ ] Send code-review prompts.
+- [ ] Handle responses and errors.
+- [ ] Implement streaming.
+- [ ] Handle context-window limits.
+- [ ] Benchmark 3B vs 7B models.
+
+---
+
+## Phase 5 — AI Code Review
+
+**Objective:** Produce structured, useful code-review findings.
+
+- [ ] Design review prompts.
+- [ ] Define finding schema with Zod.
+- [ ] Validate model output.
+- [ ] Detect bugs and logical issues.
+- [ ] Detect common security issues.
+- [ ] Detect performance problems.
+- [ ] Include file and line references.
+- [ ] Add evidence requirements.
+- [ ] Reduce duplicate and false-positive findings.
+- [ ] Generate terminal and JSON reports.
+
+---
+
+## Phase 6 — Code Intelligence
+
+**Objective:** Improve the model's understanding of the codebase.
+
+- [ ] Learn AST fundamentals.
+- [ ] Parse TypeScript and JavaScript.
+- [ ] Extract functions and classes.
+- [ ] Extract imports and dependencies.
+- [ ] Build file relationship information.
+- [ ] Build relevant code context.
+- [ ] Implement chunking.
+- [ ] Add embedding-based retrieval using `nomic-embed-text`.
+- [ ] Evaluate retrieval quality.
+
+---
+
+## Phase 7 — Autonomous Test Engineer
+
+**Objective:** Allow Carrot to generate and validate tests.
+
+- [ ] Analyze existing test files.
+- [ ] Identify untested functions.
+- [ ] Generate unit tests.
+- [ ] Validate generated test syntax.
+- [ ] Execute tests in Docker isolation.
+- [ ] Collect test output.
+- [ ] Diagnose failed tests.
+- [ ] Generate improved tests.
+- [ ] Measure coverage.
+- [ ] Explore mutation testing.
+
+---
+
+## Phase 8 — Hardening and Release
+
+**Objective:** Make Carrot dependable as a developer tool.
+
+- [ ] Add configuration management.
+- [ ] Add structured logging.
+- [ ] Improve performance and memory usage.
+- [ ] Add cancellation and timeout handling.
+- [ ] Add security tests.
+- [ ] Add evaluation datasets.
+- [ ] Benchmark review quality.
+- [ ] Write documentation.
+- [ ] Package and publish CLI.
+- [ ] Create GitHub release.
+
+---
+
+## MVP Definition
+
+A developer should be able to:
+
+1. Run Carrot against a Git repository.
+2. Choose between changed files and the entire repository.
+3. Send relevant code to a local Ollama model.
+4. Receive structured findings.
+5. See severity, file path, line number, explanation and suggested fix.
+6. Export a JSON report.
+
+### MVP completion criteria
+
+- Git changes are collected correctly.
+- Repository scanning works.
+- Ollama integration works reliably.
+- Findings are validated.
+- Invalid model responses are handled.
+- Tests cover the main pipeline.
+- The application runs without requiring a cloud AI API.
+
+**AI test generation and execution are post-MVP capabilities.**
