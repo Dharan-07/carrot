@@ -20,10 +20,25 @@
       collectGitChanges(repoPath)         scanRepository(targetPath)
                  |                                   |
                  +-----------------+-----------------+
-                                   |
-                                   v
+                                   │
+                                   ▼
                    src/utils/safe-file-reader.ts
                    (shared security & size/binary checks)
+
+                 ─────────────────────────────────────
+
+                 [Phase 4: Dynamic AI Provider Layer — Ready]
+                 resolveLLMProvider(options) (src/ai/provider-factory.ts)
+                   │
+                   ├── "ollama" (or auto local-first)
+                   │     └── OllamaClient (src/ai/ollama-client.ts)
+                   │           ├── /api/tags (availability & model selection)
+                   │           └── /api/generate & /api/chat (sync + NDJSON)
+                   │
+                   └── "openai-compatible" / "openai" (or auto fallback)
+                         └── OpenAICompatibleClient (src/ai/openai-compatible-client.ts)
+                               ├── /models (availability)
+                               └── /chat/completions (sync + SSE stream)
 ```
 
 ---
@@ -171,9 +186,59 @@ CLI prints progress updates and summary (or Error + exitCode = 1)
 
 ---
 
+## Phase 4 — Dynamic AI Provider & Ollama Integration (`Completed`)
+
+### Purpose
+Provide a unified, dependency-free `LLMProvider` abstraction that supports **both local Ollama models and third-party OpenAI-compatible APIs** (OpenAI, OpenRouter, Groq, Gemini OpenAI endpoint, Together, LM Studio, vLLM), with dynamic resolution (`auto` local-first with API fallback, or explicit selection via options / environment variables).
+
+### Flow
+
+```text
+resolveLLMProvider(options)                        [src/ai/provider-factory.ts]
+   │  Reads CARROT_PROVIDER / CARROT_MODEL / OLLAMA_BASE_URL / CARROT_API_KEY / OPENAI_API_KEY
+   │
+   ├── mode === "ollama"  ─────────────────────────► OllamaClient.asLLMProvider()
+   ├── mode === "openai" | "openai-compatible" ────► OpenAICompatibleClient
+   └── mode === "auto" (default, local-first)
+           ├── 1. Probe OllamaClient.checkAvailability()
+           │        └── available && models.length > 0 ──► OllamaClient.asLLMProvider()
+           ├── 2. Else if API key / custom base URL set ─► OpenAICompatibleClient
+           └── 3. Else ──► throw LLMProviderError
+   │
+   ▼
+Unified LLMProvider interface                      [src/ai/llm-provider.ts]
+   ├── checkAvailability()
+   ├── selectModel(preferred?)
+   └── complete({ model, messages, format, stream, onToken, maxContextTokens, ... })
+           ├── Local Ollama: /api/chat (NDJSON stream or JSON)
+           └── Third-party API: /chat/completions (SSE stream or JSON)
+```
+
+### Modules & Responsibilities
+- **`src/ai/llm-provider.ts`**
+  - Exports `LLMProvider`, `LLMProviderError`, `LLMMessage`, `LLMCompletionRequest`, `LLMCompletionResponse`, `LLMProviderAvailability`, `estimateTokenCount`, and `fitTextToContext`.
+- **`src/ai/http-utils.ts`**
+  - Shared `fetchWithTimeout` (timeout + external `AbortSignal` + HTTP status error handling) and `readLineStream` (chunked UTF-8 line decoder shared by Ollama NDJSON and OpenAI SSE streams).
+- **`src/ai/ollama-client.ts`**
+  - Exports `OllamaClient`, `OllamaError`, `DEFAULT_OLLAMA_BASE_URL` (`http://127.0.0.1:11434`), `DEFAULT_NUM_CTX` (`8192`), `DEFAULT_TIMEOUT_MS` (`120_000`), plus `asLLMProvider()` and `complete()`.
+- **`src/ai/openai-compatible-client.ts`**
+  - Exports `OpenAICompatibleClient` implementing `LLMProvider` against `/models` and `/chat/completions` (`Bearer` auth, `response_format` JSON mode, SSE streaming, token usage extraction).
+- **`src/ai/provider-factory.ts`**
+  - Exports `createLLMProvider` (sync explicit) and `resolveLLMProvider` (async dynamic `auto` local-first with third-party API fallback).
+
+### Local Benchmark (RTX 2050 4 GB VRAM, 16 GB RAM, `numCtx=4096`, JSON mode)
+- **`qwen2.5-coder:3b`** (1.9 GB): `11.7 s` (`3.2 tok/s`, 112 prompt tokens / 37 eval tokens) — fits in 4 GB VRAM; flagged SQL injection on line 3 (`db.query(q)`).
+- **`qwen2.5-coder:7b`** (4.7 GB): `33.8 s` (`1.1 tok/s`, 112 prompt tokens / 37 eval tokens) — ~3x slower due to RAM spillover; pinpointed exact SQL concatenation on line 2.
+
+### Tests
+- `tests/ai/ollama-client.test.ts` (16 tests)
+- `tests/ai/openai-compatible-client.test.ts` (6 tests covering API key checks, `/models`, `/chat/completions` JSON mode, split-chunk SSE streaming, and HTTP errors)
+- `tests/ai/provider-factory.test.ts` (6 tests covering sync creation, `auto` local-first selection, dynamic fallback to third-party API, and missing-provider errors)
+
+---
+
 ## Upcoming Phases (Pending)
 
-- **Phase 4 — Ollama Integration** (`src/ai/ollama-client.ts`)
 - **Phase 5 — AI Code Review** (`src/ai/review-engine.ts`, `src/validation/`, `src/output/`)
 - **Phase 6 — Code Intelligence** (`src/intelligence/`)
 - **Phase 7 — Autonomous Test Engineer** (`src/testing/`)

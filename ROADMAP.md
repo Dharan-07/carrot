@@ -65,19 +65,24 @@
 
 ---
 
-## Phase 4 — Ollama Integration
+## Phase 4 — AI Provider & Ollama Integration
 
-**Objective:** Connect Carrot to local LLM inference.
+**Objective:** Connect Carrot dynamically to local LLM inference (Ollama) or third-party OpenAI-compatible APIs.
 
-- [ ] Understand Ollama API.
-- [ ] Implement Ollama HTTP client.
-- [ ] Check Ollama availability.
-- [ ] Select models dynamically.
-- [ ] Send code-review prompts.
-- [ ] Handle responses and errors.
-- [ ] Implement streaming.
-- [ ] Handle context-window limits.
-- [ ] Benchmark 3B vs 7B models.
+- [x] Understand Ollama API.
+- [x] Implement Ollama HTTP client.
+- [x] Check Ollama availability.
+- [x] Select models dynamically.
+- [x] Send code-review prompts.
+- [x] Handle responses and errors.
+- [x] Implement streaming.
+- [x] Handle context-window limits.
+- [x] Benchmark 3B vs 7B models.
+- [x] Abstract unified `LLMProvider` interface & shared HTTP/stream utilities.
+- [x] Implement third-party OpenAI-compatible API client (OpenAI, OpenRouter, Groq, Gemini OpenAI endpoint, etc.).
+- [x] Implement dynamic provider resolver (`auto` local-first with API fallback, or explicit `ollama` / `openai-compatible`).
+
+**Status:** Completed.
 
 ---
 
