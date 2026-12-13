@@ -14,17 +14,17 @@ function createJsonResponse(body: unknown, status = 200): Response {
 
 describe("provider-factory", () => {
   describe("createLLMProvider", () => {
-    it("creates ollama or openai-compatible provider explicitly or from env", () => {
+    it("creates ollama or api provider explicitly or from env", () => {
       const ollama = createLLMProvider({
         provider: "ollama",
         env: {}
       });
       expect(ollama.name).toBe("ollama");
 
-      const openai = createLLMProvider({
-        env: { CARROT_PROVIDER: "openai", OPENAI_API_KEY: "sk-123" }
+      const api = createLLMProvider({
+        env: { CARROT_PROVIDER: "api", CARROT_API_KEY: "sk-123" }
       });
-      expect(openai.name).toBe("openai-compatible");
+      expect(api.name).toBe("openai");
     });
 
     it("throws when called synchronously with auto or invalid provider", () => {
@@ -93,12 +93,12 @@ describe("provider-factory", () => {
         fetchFn
       });
 
-      expect(provider.name).toBe("openai-compatible");
+      expect(provider.name).toBe("openai");
 
       const res = await provider.complete({
         messages: [{ role: "user", content: "Review" }]
       });
-      expect(res.provider).toBe("openai-compatible");
+      expect(res.provider).toBe("openai");
       expect(res.content).toBe("Cloud OK");
     });
 
@@ -112,7 +112,7 @@ describe("provider-factory", () => {
         fetchFn
       });
 
-      expect(provider.name).toBe("openai-compatible");
+      expect(provider.name).toBe("openai");
     });
 
     it("throws descriptive LLMProviderError when neither Ollama nor API key is ready", async () => {

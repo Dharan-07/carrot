@@ -37,6 +37,23 @@ interface RawChatCompletionResponse {
   error?: { message?: string } | string;
 }
 
+function inferProviderLabel(baseUrl: string): string {
+  const lower = baseUrl.toLowerCase();
+  if (lower.includes("generativelanguage.googleapis.com")) {
+    return "gemini";
+  }
+  if (lower.includes("groq.com")) {
+    return "groq";
+  }
+  if (lower.includes("openrouter.ai")) {
+    return "openrouter";
+  }
+  if (lower.includes("api.openai.com")) {
+    return "openai";
+  }
+  return "api";
+}
+
 function isLocalhostUrl(url: string): boolean {
   try {
     const parsed = new URL(url);
@@ -61,8 +78,8 @@ export class OpenAICompatibleClient implements LLMProvider {
   private readonly fetchFn: typeof fetch;
 
   constructor(config: OpenAICompatibleConfig = {}) {
-    this.name = config.providerName ?? "openai-compatible";
     this.baseUrl = (config.baseUrl ?? DEFAULT_OPENAI_BASE_URL).replace(/\/+$/, "");
+    this.name = config.providerName ?? inferProviderLabel(this.baseUrl);
     this.apiKey = config.apiKey?.trim() || undefined;
     this.defaultModel = config.defaultModel ?? DEFAULT_OPENAI_MODEL;
     this.defaultTimeoutMs = config.defaultTimeoutMs ?? DEFAULT_API_TIMEOUT_MS;

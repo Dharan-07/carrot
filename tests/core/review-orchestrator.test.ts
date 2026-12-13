@@ -133,4 +133,47 @@ describe("orchestrateReview", () => {
       }
     });
   });
+
+  it("resolves provider and attaches AI review report when runAiReview=true", async () => {
+    const collectChanges = vi.fn().mockResolvedValue({
+      stagedDiff: "diff --git a/a.ts b/a.ts\n+++ b/a.ts\n+const a = 1;",
+      unstagedDiff: "",
+      untrackedFiles: []
+    });
+    const fakeProvider = {
+      name: "ollama",
+      checkAvailability: vi.fn(),
+      selectModel: vi.fn().mockResolvedValue("qwen2.5-coder:3b"),
+      complete: vi.fn()
+    };
+    const resolveProvider = vi.fn().mockResolvedValue(fakeProvider);
+    const runReview = vi.fn().mockResolvedValue({
+      provider: "ollama",
+      model: "qwen2.5-coder:3b",
+      mode: "diff",
+      repositoryPath: "/repo",
+      reviewedFiles: ["a.ts"],
+      findings: [],
+      warnings: [],
+      batchesProcessed: 1,
+      durationMs: 100
+    });
+
+    const result = await orchestrateReview(
+      {
+        mode: "diff",
+        repositoryPath: "/repo",
+        runAiReview: true,
+        provider: "auto",
+        model: "qwen2.5-coder:3b"
+      },
+      { collectChanges, resolveProvider, runReview }
+    );
+
+    expect(resolveProvider).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: "auto", model: "qwen2.5-coder:3b" })
+    );
+    expect(runReview).toHaveBeenCalledTimes(1);
+    expect(result.report?.model).toBe("qwen2.5-coder:3b");
+  });
 });

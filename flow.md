@@ -4,11 +4,11 @@
 
 ---
 
-## Overall System Flow (Current State)
+## Overall System Flow (Current State — MVP Complete)
 
 ```text
                        CARROT CLI (src/cli/index.ts)
-                      carrot review --diff | --all
+        carrot review [--diff | --all] [--provider ...] [--format terminal|json]
                                    │
                                    ▼
                  REVIEW ORCHESTRATOR (src/core/review-orchestrator.ts)
@@ -24,21 +24,22 @@
                                    ▼
                    src/utils/safe-file-reader.ts
                    (shared security & size/binary checks)
-
-                 ─────────────────────────────────────
-
-                 [Phase 4: Dynamic AI Provider Layer — Ready]
+                                   │
+                                   ▼ (unless --collect-only)
+                 [Phase 4: Dynamic AI Provider Layer]
                  resolveLLMProvider(options) (src/ai/provider-factory.ts)
-                   │
-                   ├── "ollama" (or auto local-first)
-                   │     └── OllamaClient (src/ai/ollama-client.ts)
-                   │           ├── /api/tags (availability & model selection)
-                   │           └── /api/generate & /api/chat (sync + NDJSON)
-                   │
-                   └── "openai-compatible" / "openai" (or auto fallback)
-                         └── OpenAICompatibleClient (src/ai/openai-compatible-client.ts)
-                               ├── /models (availability)
-                               └── /chat/completions (sync + SSE stream)
+                   ├── "ollama" (local-first) -> OllamaClient
+                   └── "api"                  -> OpenAICompatibleClient (gemini/openai/groq/openrouter/api)
+                                   │
+                                   ▼
+                 [Phase 5: AI Review, Validation & Reporting]
+                 runCodeReview() (src/ai/review-engine.ts)
+                   ├── buildDiffReviewBatches / buildFileReviewBatches
+                   ├── provider.complete(..., format: "json")
+                   └── validateAndFilterFindings() (Zod + evidence + dedupe)
+                                   │
+                                   ▼
+                 formatTerminalReport / formatJsonReport -> stdout / --out file
 ```
 
 ---
@@ -198,7 +199,7 @@ resolveLLMProvider(options)                        [src/ai/provider-factory.ts]
    │  Reads CARROT_PROVIDER / CARROT_MODEL / OLLAMA_BASE_URL / CARROT_API_KEY / OPENAI_API_KEY
    │
    ├── mode === "ollama"  ─────────────────────────► OllamaClient.asLLMProvider()
-   ├── mode === "openai" | "openai-compatible" ────► OpenAICompatibleClient
+   ├── mode === "api" | "openai" ──────────────────► OpenAICompatibleClient (label: gemini/groq/openrouter/openai/api)
    └── mode === "auto" (default, local-first)
            ├── 1. Probe OllamaClient.checkAvailability()
            │        └── available && models.length > 0 ──► OllamaClient.asLLMProvider()
@@ -237,9 +238,60 @@ Unified LLMProvider interface                      [src/ai/llm-provider.ts]
 
 ---
 
+## Phase 5 — AI Code Review (`Completed`)
+
+### Purpose
+Turn collected Git changes or full-repository source files into structured, evidence-backed code-review findings validated with Zod, deduplicated across context-window batches, and rendered as terminal or JSON reports.
+
+### Flow
+
+```text
+runCodeReview(input, options)                      [src/ai/review-engine.ts]
+   │
+   ├──► buildDiffReviewBatches / buildFileReviewBatches  [src/ai/prompts/review-prompt.ts]
+   │       └── Formats code with line numbers, extracts diff paths, chunks to maxContextTokens
+   │
+   ├──► For each batch:
+   │       ├── provider.complete({ model, messages, format: "json", temperature: 0.1 })
+   │       └── validateAndFilterFindings(content, batch.validFiles)  [src/validation/finding-validator.ts]
+   │             ├── extractJsonPayload() (raw JSON, ```json fence, or brace extraction)
+   │             ├── Zod ReviewFindingSchema (requires evidence, positive line, valid severity/category)
+   │             ├── Drops findings referencing unreviewed/hallucinated file paths
+   │             └── Repairs once on FindingValidationError via retry message
+   │
+   └──► Merges, deduplicates, and sorts findings by severity -> file -> line
+   │
+   ▼
+formatTerminalReport(report) / formatJsonReport(report)  [src/output/*.ts]
+```
+
+### Modules & Responsibilities
+- **`src/validation/finding-schema.ts`**
+  - Defines `FindingSeveritySchema`, `FindingCategorySchema`, `ReviewFindingSchema` (requiring `evidence`), and `ReviewResponseSchema` with Zod.
+- **`src/validation/finding-validator.ts`**
+  - Exports `FindingValidationError`, `extractJsonPayload`, and `validateAndFilterFindings`.
+  - Normalizes casing/aliases, rejects findings missing evidence or pointing to unreviewed files, deduplicates, and sorts deterministically.
+- **`src/ai/prompts/review-prompt.ts`**
+  - Exports `REVIEW_SYSTEM_PROMPT`, `extractFilesFromDiff`, `buildFileReviewBatches`, `buildDiffReviewBatches`, and `buildReviewMessages`.
+- **`src/ai/review-engine.ts`**
+  - Exports `runCodeReview` and `CodeReviewReport`, including automatic JSON repair retry when an LLM emits malformed output.
+- **`src/output/terminal-reporter.ts` & `src/output/json-reporter.ts`**
+  - Formats human-readable terminal summaries and structured JSON payloads (`summary.totalFindings`, `summary.bySeverity`).
+- **`src/config/carrot-config.ts`, `src/core/review-orchestrator.ts`, `src/cli/interactive-prompt.ts` & `src/cli/index.ts`**
+  - Wired AI review execution into `orchestrateReview` (`runAiReview: true` by default on CLI; `--collect-only` to skip AI inference), plus `--provider`, `--model`, `--api-key`, `--api-base-url`, `--num-ctx`, `--format`, and `--out`.
+  - Added arrow-key (`↑/↓` + `Enter`) provider, service, and model selector (`API` / `Ollama`) via `selectMenuOption` and `promptProviderSelection`, auto-detecting API endpoint from key prefixes (`AIza`, `gsk_`, `sk-or-`, `sk-`) and fetching available API models from `/models`.
+  - Added persistent user config (`~/.carrot/config.json`) via `carrot config set|show|reset` and automatic reuse/save from the interactive prompt.
+
+### Tests
+- `tests/validation/finding-validator.test.ts` (6 tests)
+- `tests/ai/review-engine.test.ts` (6 tests)
+- `tests/output/reporters.test.ts` (3 tests)
+- Extended `tests/core/review-orchestrator.test.ts` and `tests/cli/cli.test.ts`
+
+---
+
 ## Upcoming Phases (Pending)
 
-- **Phase 5 — AI Code Review** (`src/ai/review-engine.ts`, `src/validation/`, `src/output/`)
 - **Phase 6 — Code Intelligence** (`src/intelligence/`)
 - **Phase 7 — Autonomous Test Engineer** (`src/testing/`)
 - **Phase 8 — Hardening and Release**

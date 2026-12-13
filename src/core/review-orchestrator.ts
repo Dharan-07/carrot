@@ -1,3 +1,15 @@
+import type { LLMProvider } from "../ai/llm-provider.js";
+import {
+  resolveLLMProvider,
+  type ProviderFactoryOptions,
+  type ProviderMode
+} from "../ai/provider-factory.js";
+import {
+  runCodeReview,
+  type CodeReviewReport,
+  type ReviewEngineInput,
+  type ReviewEngineOptions
+} from "../ai/review-engine.js";
 import {
   collectGitChanges,
   type CollectedGitChanges
@@ -12,12 +24,24 @@ export type ReviewMode = "diff" | "all";
 export interface ReviewOptions {
   mode: ReviewMode;
   repositoryPath: string;
+  runAiReview?: boolean;
+  provider?: ProviderMode | LLMProvider;
+  model?: string;
+  apiKey?: string;
+  apiBaseUrl?: string;
+  maxContextTokens?: number;
+  timeoutMs?: number;
   onProgress?: (message: string) => void;
 }
 
 export interface ReviewDependencies {
   collectChanges?: (repositoryPath: string) => Promise<CollectedGitChanges>;
   scanRepo?: (targetPath: string) => Promise<RepositoryScanResult>;
+  resolveProvider?: (options?: ProviderFactoryOptions) => Promise<LLMProvider>;
+  runReview?: (
+    input: ReviewEngineInput,
+    options: ReviewEngineOptions
+  ) => Promise<CodeReviewReport>;
 }
 
 export type ReviewResult =
@@ -26,17 +50,29 @@ export type ReviewResult =
       repositoryPath: string;
       changes: CollectedGitChanges;
       hasChanges: boolean;
+      report?: CodeReviewReport;
     }
   | {
       mode: "all";
       repositoryPath: string;
       scan: RepositoryScanResult;
       fileCount: number;
+      report?: CodeReviewReport;
     };
 
+function isLLMProviderInstance(
+  value: ProviderMode | LLMProvider | undefined
+): value is LLMProvider {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof value.complete === "function"
+  );
+}
+
 /**
- * Coordinates input collection for a code review based on the selected mode
- * ("diff" for uncommitted Git changes or "all" for a full repository scan).
+ * Coordinates input collection and (optionally) AI code review for the selected
+ * mode ("diff" for uncommitted Git changes or "all" for a full repository scan).
  */
 export async function orchestrateReview(
   options: ReviewOptions,
@@ -44,6 +80,11 @@ export async function orchestrateReview(
 ): Promise<ReviewResult> {
   const collectChanges = deps.collectChanges ?? collectGitChanges;
   const scanRepo = deps.scanRepo ?? scanRepository;
+  const resolveProvider = deps.resolveProvider ?? resolveLLMProvider;
+  const runReview = deps.runReview ?? runCodeReview;
+
+  let baseResult: ReviewResult;
+  let reviewInput: ReviewEngineInput;
 
   if (options.mode === "diff") {
     options.onProgress?.("Collecting Git changes (staged, unstaged, untracked)...");
@@ -54,21 +95,69 @@ export async function orchestrateReview(
         changes.untrackedFiles.length > 0
     );
 
-    return {
+    baseResult = {
       mode: "diff",
       repositoryPath: options.repositoryPath,
       changes,
       hasChanges
     };
+
+    reviewInput = {
+      mode: "diff",
+      repositoryPath: options.repositoryPath,
+      changes
+    };
+  } else {
+    options.onProgress?.("Scanning repository source files...");
+    const scan = await scanRepo(options.repositoryPath);
+
+    baseResult = {
+      mode: "all",
+      repositoryPath: scan.rootPath,
+      scan,
+      fileCount: scan.files.length
+    };
+
+    reviewInput = {
+      mode: "all",
+      repositoryPath: scan.rootPath,
+      scan
+    };
   }
 
-  options.onProgress?.("Scanning repository source files...");
-  const scan = await scanRepo(options.repositoryPath);
+  if (!options.runAiReview) {
+    return baseResult;
+  }
+
+  // Skip AI inference when there is nothing to review.
+  if (
+    (baseResult.mode === "diff" && !baseResult.hasChanges) ||
+    (baseResult.mode === "all" && baseResult.fileCount === 0)
+  ) {
+    return baseResult;
+  }
+
+  const provider = isLLMProviderInstance(options.provider)
+    ? options.provider
+    : await resolveProvider({
+        provider: options.provider,
+        model: options.model,
+        apiKey: options.apiKey,
+        apiBaseUrl: options.apiBaseUrl,
+        numCtx: options.maxContextTokens,
+        timeoutMs: options.timeoutMs
+      });
+
+  const report = await runReview(reviewInput, {
+    provider,
+    model: options.model,
+    maxContextTokens: options.maxContextTokens,
+    timeoutMs: options.timeoutMs,
+    onProgress: options.onProgress
+  });
 
   return {
-    mode: "all",
-    repositoryPath: scan.rootPath,
-    scan,
-    fileCount: scan.files.length
+    ...baseResult,
+    report
   };
 }

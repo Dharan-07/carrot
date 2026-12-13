@@ -80,7 +80,7 @@
 - [x] Benchmark 3B vs 7B models.
 - [x] Abstract unified `LLMProvider` interface & shared HTTP/stream utilities.
 - [x] Implement third-party OpenAI-compatible API client (OpenAI, OpenRouter, Groq, Gemini OpenAI endpoint, etc.).
-- [x] Implement dynamic provider resolver (`auto` local-first with API fallback, or explicit `ollama` / `openai-compatible`).
+- [x] Implement dynamic provider resolver (`auto` local-first with API fallback, or explicit `ollama` / `api`).
 
 **Status:** Completed.
 
@@ -90,16 +90,18 @@
 
 **Objective:** Produce structured, useful code-review findings.
 
-- [ ] Design review prompts.
-- [ ] Define finding schema with Zod.
-- [ ] Validate model output.
-- [ ] Detect bugs and logical issues.
-- [ ] Detect common security issues.
-- [ ] Detect performance problems.
-- [ ] Include file and line references.
-- [ ] Add evidence requirements.
-- [ ] Reduce duplicate and false-positive findings.
-- [ ] Generate terminal and JSON reports.
+- [x] Design review prompts.
+- [x] Define finding schema with Zod.
+- [x] Validate model output.
+- [x] Detect bugs and logical issues.
+- [x] Detect common security issues.
+- [x] Detect performance problems.
+- [x] Include file and line references.
+- [x] Add evidence requirements.
+- [x] Reduce duplicate and false-positive findings.
+- [x] Generate terminal and JSON reports.
+
+**Status:** Completed (MVP pipeline ready).
 
 ---
 
@@ -138,17 +140,24 @@
 
 ## Phase 8 — Hardening and Release
 
-**Objective:** Make Carrot dependable as a developer tool.
+**Objective:** Make Carrot dependable as a developer tool and publish it as an npm CLI package.
 
-- [ ] Add configuration management.
+- [x] Add user configuration management (`~/.carrot/config.json` + `carrot config`).
+- [ ] Add project-level configuration support (e.g. `.carrotrc.json`).
 - [ ] Add structured logging.
 - [ ] Improve performance and memory usage.
 - [ ] Add cancellation and timeout handling.
 - [ ] Add security tests.
 - [ ] Add evaluation datasets.
 - [ ] Benchmark review quality.
-- [ ] Write documentation.
-- [ ] Package and publish CLI.
+- [ ] Write documentation (`README.md`).
+- [ ] Package and publish CLI to npm:
+  - [ ] Choose unique/scoped npm package name (e.g. `@<handle>/carrot` with `publishConfig.access: "public"`, keeping `"bin": { "carrot": "./dist/cli/index.js" }`).
+  - [ ] Add `"files": ["dist", "README.md", "LICENSE"]` whitelist in `package.json` so source/tests/scratch files are excluded.
+  - [ ] Add `"engines": { "node": ">=20.0.0" }` and `"prepublishOnly": "npm run build && npm test"`.
+  - [ ] Fill package metadata (`description`, `keywords`, `author`, `repository`, `license`).
+  - [ ] Read CLI `--version` dynamically from `package.json` instead of hardcoding.
+  - [ ] Verify tarball contents with `npm pack --dry-run` before `npm publish`.
 - [ ] Create GitHub release.
 
 ---

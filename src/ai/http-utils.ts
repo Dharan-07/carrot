@@ -1,5 +1,9 @@
 import { LLMProviderError } from "./llm-provider.js";
 
+const TRANSIENT_STATUS_CODES = new Set([429, 502, 503, 504]);
+const DEFAULT_TRANSIENT_RETRIES = 2;
+const DEFAULT_RETRY_DELAY_MS = 1000;
+
 export interface HttpRequestOptions extends RequestInit {
   provider: string;
   baseUrl: string;
@@ -7,14 +11,45 @@ export interface HttpRequestOptions extends RequestInit {
   timeoutMs: number;
   fetchFn: typeof fetch;
   signal?: AbortSignal;
+  maxRetries?: number;
+  retryDelayMs?: number;
+  sleepFn?: (ms: number, signal?: AbortSignal) => Promise<void>;
   createError?: (
     message: string,
     opts?: { cause?: unknown; statusCode?: number }
   ) => Error;
 }
 
+async function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) {
+    return;
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+
+    if (signal) {
+      if (signal.aborted) {
+        clearTimeout(timer);
+        reject(new DOMException("Aborted", "AbortError"));
+        return;
+      }
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+  });
+}
+
 /**
- * Performs an HTTP request with combined timeout and external AbortSignal handling.
+ * Performs an HTTP request with combined timeout, external AbortSignal handling,
+ * and exponential backoff retry on transient HTTP status codes (429, 502, 503, 504).
  */
 export async function fetchWithTimeout(
   options: HttpRequestOptions
@@ -28,68 +63,87 @@ export async function fetchWithTimeout(
         statusCode: opts?.statusCode
       }));
 
-  const controller = new AbortController();
-  let timedOut = false;
+  const maxRetries = options.maxRetries ?? DEFAULT_TRANSIENT_RETRIES;
+  const baseDelayMs = options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
+  const sleep = options.sleepFn ?? defaultSleep;
 
-  const timer = setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, options.timeoutMs);
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const controller = new AbortController();
+    let timedOut = false;
 
-  const onExternalAbort = (): void => {
-    controller.abort();
-  };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, options.timeoutMs);
 
-  if (options.signal) {
-    if (options.signal.aborted) {
-      clearTimeout(timer);
-      throw makeError(`${options.provider} request was aborted`);
+    const onExternalAbort = (): void => {
+      controller.abort();
+    };
+
+    if (options.signal) {
+      if (options.signal.aborted) {
+        clearTimeout(timer);
+        throw makeError(`${options.provider} request was aborted`);
+      }
+      options.signal.addEventListener("abort", onExternalAbort, { once: true });
     }
-    options.signal.addEventListener("abort", onExternalAbort, { once: true });
-  }
 
-  try {
-    const response = await options.fetchFn(`${options.baseUrl}${options.path}`, {
-      method: options.method,
-      headers: options.headers,
-      body: options.body,
-      signal: controller.signal
-    });
+    try {
+      const response = await options.fetchFn(`${options.baseUrl}${options.path}`, {
+        method: options.method,
+        headers: options.headers,
+        body: options.body,
+        signal: controller.signal
+      });
 
-    if (!response.ok) {
-      const errorText = await response.text().catch(() => "");
+      if (!response.ok) {
+        if (TRANSIENT_STATUS_CODES.has(response.status) && attempt < maxRetries) {
+          clearTimeout(timer);
+          options.signal?.removeEventListener("abort", onExternalAbort);
+          const delayMs = baseDelayMs * 2 ** attempt;
+          await sleep(delayMs, options.signal);
+          continue;
+        }
+
+        const errorText = await response.text().catch(() => "");
+        throw makeError(
+          `${options.provider} API returned HTTP ${response.status}${errorText ? `: ${errorText}` : ""}`,
+          { statusCode: response.status }
+        );
+      }
+
+      return response;
+    } catch (error) {
+      if (
+        error instanceof LLMProviderError ||
+        (error instanceof Error && error.name === "OllamaError")
+      ) {
+        throw error;
+      }
+
+      if (timedOut) {
+        throw makeError(
+          `${options.provider} request timed out after ${options.timeoutMs}ms`,
+          { cause: error }
+        );
+      }
+
+      if (options.signal?.aborted) {
+        throw makeError(`${options.provider} request was aborted`, { cause: error });
+      }
+
+      const reason = error instanceof Error ? error.message : String(error);
       throw makeError(
-        `${options.provider} API returned HTTP ${response.status}${errorText ? `: ${errorText}` : ""}`,
-        { statusCode: response.status }
-      );
-    }
-
-    return response;
-  } catch (error) {
-    if (error instanceof LLMProviderError || error instanceof Error && error.name === "OllamaError") {
-      throw error;
-    }
-
-    if (timedOut) {
-      throw makeError(
-        `${options.provider} request timed out after ${options.timeoutMs}ms`,
+        `Failed to connect to ${options.provider} at ${options.baseUrl}: ${reason}`,
         { cause: error }
       );
+    } finally {
+      clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onExternalAbort);
     }
-
-    if (options.signal?.aborted) {
-      throw makeError(`${options.provider} request was aborted`, { cause: error });
-    }
-
-    const reason = error instanceof Error ? error.message : String(error);
-    throw makeError(
-      `Failed to connect to ${options.provider} at ${options.baseUrl}: ${reason}`,
-      { cause: error }
-    );
-  } finally {
-    clearTimeout(timer);
-    options.signal?.removeEventListener("abort", onExternalAbort);
   }
+
+  throw makeError(`${options.provider} request failed after retries`);
 }
 
 /**

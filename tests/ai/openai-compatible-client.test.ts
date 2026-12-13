@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import { fetchWithTimeout } from "../../src/ai/http-utils.js";
 import { LLMProviderError } from "../../src/ai/llm-provider.js";
 import { OpenAICompatibleClient } from "../../src/ai/openai-compatible-client.js";
 
@@ -56,7 +57,7 @@ describe("OpenAICompatibleClient", () => {
 
       expect(status).toEqual({
         available: true,
-        provider: "openai-compatible",
+        provider: "openai",
         models: ["gpt-4o-mini", "gpt-4o"]
       });
       expect(fetchFn).toHaveBeenCalledWith(
@@ -111,7 +112,7 @@ describe("OpenAICompatibleClient", () => {
         maxOutputTokens: 512
       });
 
-      expect(res.provider).toBe("openai-compatible");
+      expect(res.provider).toBe("openai");
       expect(res.model).toBe("gpt-4o-mini");
       expect(res.content).toBe('{"findings":[]}');
       expect(res.promptTokens).toBe(55);
@@ -173,6 +174,47 @@ describe("OpenAICompatibleClient", () => {
       await expect(
         badKeyClient.complete({ messages: [{ role: "user", content: "hi" }] })
       ).rejects.toBeInstanceOf(LLMProviderError);
+    });
+
+    it("retries automatically on transient 503 responses and succeeds", async () => {
+      const fetchFn = vi
+        .fn()
+        .mockResolvedValueOnce(new Response("Service Unavailable", { status: 503 }))
+        .mockResolvedValueOnce(createJsonResponse({ ok: true }));
+      const sleepFn = vi.fn().mockResolvedValue(undefined);
+
+      const response = await fetchWithTimeout({
+        provider: "openai-compatible",
+        baseUrl: "https://example.com",
+        path: "/chat/completions",
+        timeoutMs: 5000,
+        fetchFn,
+        sleepFn
+      });
+
+      expect(fetchFn).toHaveBeenCalledTimes(2);
+      expect(sleepFn).toHaveBeenCalledWith(1000, undefined);
+      expect(response.ok).toBe(true);
+    });
+
+    it("infers friendly provider labels (gemini, groq, openrouter, api) from baseUrl", () => {
+      expect(
+        new OpenAICompatibleClient({
+          baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai"
+        }).name
+      ).toBe("gemini");
+      expect(
+        new OpenAICompatibleClient({ baseUrl: "https://api.groq.com/openai/v1" })
+          .name
+      ).toBe("groq");
+      expect(
+        new OpenAICompatibleClient({ baseUrl: "https://openrouter.ai/api/v1" })
+          .name
+      ).toBe("openrouter");
+      expect(
+        new OpenAICompatibleClient({ baseUrl: "https://custom.example.com/v1" })
+          .name
+      ).toBe("api");
     });
   });
 });

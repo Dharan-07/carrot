@@ -13,7 +13,7 @@ export class LLMProviderError extends Error {
   }
 }
 
-export type LLMProviderType = "ollama" | "openai-compatible";
+export type LLMProviderType = "ollama" | "api";
 
 export interface LLMMessage {
   role: "system" | "user" | "assistant";

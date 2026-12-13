@@ -2,7 +2,12 @@ import { LLMProviderError, type LLMProvider } from "./llm-provider.js";
 import { OllamaClient } from "./ollama-client.js";
 import { OpenAICompatibleClient } from "./openai-compatible-client.js";
 
-export type ProviderMode = "auto" | "ollama" | "openai-compatible" | "openai";
+export type ProviderMode =
+  | "auto"
+  | "ollama"
+  | "api"
+  | "openai"
+  | "openai-compatible";
 
 export interface ProviderFactoryOptions {
   provider?: ProviderMode;
@@ -22,14 +27,15 @@ function normalizeProviderMode(raw?: string): ProviderMode {
   if (
     value === "auto" ||
     value === "ollama" ||
-    value === "openai-compatible" ||
-    value === "openai"
+    value === "api" ||
+    value === "openai" ||
+    value === "openai-compatible"
   ) {
     return value;
   }
 
   throw new LLMProviderError(
-    `Unsupported AI provider "${raw}". Expected one of: auto, ollama, openai-compatible, openai.`,
+    `Unsupported AI provider "${raw}". Expected one of: auto, ollama, api.`,
     { provider: "factory" }
   );
 }
@@ -75,7 +81,7 @@ export function createLLMProvider(options: ProviderFactoryOptions = {}): LLMProv
     return buildOllamaProvider(options, env);
   }
 
-  if (mode === "openai-compatible" || mode === "openai") {
+  if (mode === "api" || mode === "openai" || mode === "openai-compatible") {
     return buildOpenAICompatibleProvider(options, env);
   }
 
