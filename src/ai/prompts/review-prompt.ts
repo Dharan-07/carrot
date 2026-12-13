@@ -48,24 +48,76 @@ export function addLineNumbers(content: string): string {
 }
 
 /**
- * Extracts normalized relative file paths from unified Git diff headers.
+ * Extracts normalized relative file paths from unified Git diff headers,
+ * supporting additions, modifications, renames, and deletions.
  */
 export function extractFilesFromDiff(diffText: string): string[] {
   const files = new Set<string>();
+  let pendingMinusFile: string | null = null;
+
   for (const line of diffText.split(/\r?\n/)) {
+    if (line.startsWith("--- a/")) {
+      pendingMinusFile = line.slice("--- a/".length).trim();
+      continue;
+    }
+
     if (line.startsWith("+++ b/")) {
       const path = line.slice("+++ b/".length).trim();
       if (path && path !== "/dev/null") {
         files.add(path);
       }
-    } else if (line.startsWith("diff --git a/")) {
-      const match = line.match(/^diff --git a\/.+ b\/(.+)$/);
-      if (match?.[1]) {
-        files.add(match[1].trim());
+      pendingMinusFile = null;
+      continue;
+    }
+
+    if (line.trim() === "+++ /dev/null" && pendingMinusFile) {
+      files.add(pendingMinusFile);
+      pendingMinusFile = null;
+      continue;
+    }
+
+    if (line.startsWith("diff --git a/")) {
+      pendingMinusFile = null;
+      const match = line.match(/^diff --git a\/(.+?) b\/(.+)$/);
+      if (match?.[2] && !line.includes("+++")) {
+        files.add(match[2].trim());
       }
     }
   }
+
   return Array.from(files);
+}
+
+interface DiffChunkSection {
+  label: string;
+  text: string;
+  validFiles: string[];
+}
+
+function splitUnifiedDiffSections(
+  diffText: string,
+  sectionLabel: string
+): DiffChunkSection[] {
+  if (!diffText.trim()) {
+    return [];
+  }
+
+  const rawParts = diffText.split(/(?=^diff --git )/m).filter((p) => p.trim());
+  if (rawParts.length === 0) {
+    return [
+      {
+        label: sectionLabel,
+        text: `=== ${sectionLabel} ===\n${diffText.trim()}\n`,
+        validFiles: extractFilesFromDiff(diffText)
+      }
+    ];
+  }
+
+  return rawParts.map((part, idx) => ({
+    label: idx === 0 ? `=== ${sectionLabel} ===\n` : "",
+    text: (idx === 0 ? `=== ${sectionLabel} ===\n` : "") + part.trim() + "\n",
+    validFiles: extractFilesFromDiff(part)
+  }));
 }
 
 function formatSourceFileSection(file: SourceFile): string {
@@ -187,17 +239,59 @@ export function buildDiffReviewBatches(
   }
 
   const batches: ReviewBatch[] = [];
-  if (combinedDiff) {
-    const fittedDiff = fitTextToContext(
-      `Review the following Git diffs:\n\n${combinedDiff}`,
-      maxContextTokens,
-      reserveTokens
-    );
-    batches.push({
-      userPrompt: fittedDiff.text,
-      validFiles: Array.from(validFiles),
-      truncated: fittedDiff.truncated
-    });
+  const diffSections = [
+    ...splitUnifiedDiffSections(changes.stagedDiff, "STAGED GIT DIFF"),
+    ...splitUnifiedDiffSections(changes.unstagedDiff, "UNSTAGED GIT DIFF")
+  ];
+
+  if (diffSections.length > 0) {
+    let currentTexts: string[] = [];
+    let currentFiles = new Set<string>();
+    let currentTokens = 0;
+
+    const flushDiffBatch = (): void => {
+      if (currentTexts.length === 0) {
+        return;
+      }
+      batches.push({
+        userPrompt: "Review the following Git diffs:\n\n" + currentTexts.join("\n"),
+        validFiles: Array.from(currentFiles),
+        truncated: false
+      });
+      currentTexts = [];
+      currentFiles = new Set<string>();
+      currentTokens = 0;
+    };
+
+    for (const sec of diffSections) {
+      const secTokens = estimateTokenCount(sec.text);
+      if (secTokens > budgetTokens) {
+        flushDiffBatch();
+        const fitted = fitTextToContext(
+          `Review the following Git diff:\n\n${sec.text}`,
+          maxContextTokens,
+          reserveTokens
+        );
+        batches.push({
+          userPrompt: fitted.text,
+          validFiles: sec.validFiles.length > 0 ? sec.validFiles : Array.from(validFiles),
+          truncated: fitted.truncated
+        });
+        continue;
+      }
+
+      if (currentTokens + secTokens > budgetTokens && currentTexts.length > 0) {
+        flushDiffBatch();
+      }
+
+      currentTexts.push(sec.text);
+      for (const f of sec.validFiles) {
+        currentFiles.add(f);
+      }
+      currentTokens += secTokens;
+    }
+
+    flushDiffBatch();
   }
 
   if (changes.untrackedFiles.length > 0) {
@@ -213,9 +307,16 @@ export function buildDiffReviewBatches(
   return batches;
 }
 
-export function buildReviewMessages(batch: ReviewBatch): LLMMessage[] {
+export function buildReviewMessages(
+  batch: ReviewBatch,
+  contextPrompt?: string
+): LLMMessage[] {
+  const userContent = contextPrompt?.trim()
+    ? `${batch.userPrompt}\n\n=== CODEBASE CONTEXT (FOR REFERENCE ONLY) ===\n${contextPrompt}`
+    : batch.userPrompt;
+
   return [
     { role: "system", content: REVIEW_SYSTEM_PROMPT },
-    { role: "user", content: batch.userPrompt }
+    { role: "user", content: userContent }
   ];
 }

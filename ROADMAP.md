@@ -109,15 +109,17 @@
 
 **Objective:** Improve the model's understanding of the codebase.
 
-- [ ] Learn AST fundamentals.
-- [ ] Parse TypeScript and JavaScript.
-- [ ] Extract functions and classes.
-- [ ] Extract imports and dependencies.
-- [ ] Build file relationship information.
-- [ ] Build relevant code context.
-- [ ] Implement chunking.
-- [ ] Add embedding-based retrieval using `nomic-embed-text`.
-- [ ] Evaluate retrieval quality.
+- [x] Learn AST fundamentals.
+- [x] Parse TypeScript and JavaScript.
+- [x] Extract functions and classes.
+- [x] Extract imports and dependencies.
+- [x] Build file relationship information.
+- [x] Build relevant code context.
+- [x] Implement chunking.
+- [x] Add embedding-based retrieval using `nomic-embed-text`.
+- [x] Evaluate retrieval quality.
+
+**Status:** Completed.
 
 ---
 

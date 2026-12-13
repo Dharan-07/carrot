@@ -358,6 +358,7 @@ describe("carrot CLI", () => {
 describe("detectApiPresetFromKey", () => {
   it("auto-detects Gemini, Groq, OpenRouter, and OpenAI from key prefixes", () => {
     expect(detectApiPresetFromKey("AIzaSyTest123")?.label).toBe("Gemini");
+    expect(detectApiPresetFromKey("AQ.Ab8RN6Test123")?.label).toBe("Gemini");
     expect(detectApiPresetFromKey("gsk_test123")?.label).toBe("Groq");
     expect(detectApiPresetFromKey("sk-or-v1-abc")?.label).toBe("OpenRouter");
     expect(detectApiPresetFromKey("sk-proj-abc")?.label).toBe("OpenAI");
@@ -366,13 +367,19 @@ describe("detectApiPresetFromKey", () => {
 });
 
 describe("promptProviderSelection", () => {
-  it("supports selecting API via arrow menu, lists fetched models, and saves config", async () => {
+  it("supports selecting API via arrow menu, filters non-text models, and saves key/URL only", async () => {
     const logs: string[] = [];
     const selectChoices = [0, 1, 0]; // 0 = API, 1 = fetched model (gemini-2.5-pro), 0 = Yes (save)
     const select = vi.fn().mockImplementation(async () => selectChoices.shift() ?? 0);
     const listApiModels = vi
       .fn()
-      .mockResolvedValue(["models/gemini-2.5-pro", "models/gemini-3.5-flash-lite"]);
+      .mockResolvedValue([
+        "models/gemini-2.5-flash-preview-tts",
+        "models/gemini-2.5-flash-image",
+        "models/text-embedding-004",
+        "models/gemini-2.5-pro",
+        "models/gemini-flash-latest"
+      ]);
     const saveConfig = vi.fn().mockResolvedValue({});
 
     const result = await promptProviderSelection(
@@ -382,16 +389,16 @@ describe("promptProviderSelection", () => {
 
     expect(select).toHaveBeenNthCalledWith(1, "Select AI provider:", ["API", "Ollama"]);
     expect(select).toHaveBeenNthCalledWith(2, "Select API model:", [
-      "gemini-3.5-flash-lite",
+      "gemini-flash-lite-latest",
       "gemini-2.5-pro",
+      "gemini-flash-latest",
       "Enter custom model name"
     ]);
-    expect(select).toHaveBeenNthCalledWith(3, "Save API settings for future runs?", ["Yes", "No"]);
+    expect(select).toHaveBeenNthCalledWith(3, "Save API key & URL for future runs?", ["Yes", "No"]);
     expect(logs).toContain("Detected Gemini API from key.");
     expect(saveConfig).toHaveBeenCalledWith({
       apiKey: "AIzaSy-from-env",
-      apiBaseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
-      apiModel: "gemini-2.5-pro"
+      apiBaseUrl: "https://generativelanguage.googleapis.com/v1beta/openai"
     });
     expect(result).toEqual({
       provider: "api",
@@ -401,31 +408,34 @@ describe("promptProviderSelection", () => {
     });
   });
 
-  it("reuses saved API settings immediately without re-asking key, URL, or model", async () => {
-    const select = vi.fn().mockResolvedValueOnce(0);
+  it("reuses saved API key and URL while letting user choose the model every time", async () => {
+    const selectChoices = [0, 1]; // 0 = API, 1 = gemini-flash-lite-latest
+    const select = vi.fn().mockImplementation(async () => selectChoices.shift() ?? 0);
     const ask = vi.fn();
     const saveConfig = vi.fn();
+    const listApiModels = vi
+      .fn()
+      .mockResolvedValue(["models/gemini-flash-latest", "models/gemini-flash-lite-latest"]);
 
     const result = await promptProviderSelection(
       {
         env: {},
         savedConfig: {
           apiKey: "AIzaSy-saved-1234",
-          apiBaseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
-          apiModel: "gemini-3.5-flash-lite"
+          apiBaseUrl: "https://generativelanguage.googleapis.com/v1beta/openai"
         }
       },
-      { select, ask, log: vi.fn(), saveConfig }
+      { select, ask, log: vi.fn(), listApiModels, saveConfig }
     );
 
-    expect(select).toHaveBeenCalledTimes(1);
+    expect(select).toHaveBeenCalledTimes(2);
     expect(ask).not.toHaveBeenCalled();
     expect(saveConfig).not.toHaveBeenCalled();
     expect(result).toEqual({
       provider: "api",
       apiKey: "AIzaSy-saved-1234",
       apiBaseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
-      model: "gemini-3.5-flash-lite"
+      model: "gemini-flash-latest"
     });
   });
 
@@ -492,6 +502,30 @@ describe("promptProviderSelection", () => {
     });
   });
 
+  it("shows fallback preset models when /models returns empty", async () => {
+    const selectChoices = [0, 0, 1]; // 0 = API, 0 = first fallback model, 1 = No save
+    const select = vi.fn().mockImplementation(async () => selectChoices.shift() ?? 0);
+
+    const result = await promptProviderSelection(
+      { env: { CARROT_API_KEY: "AIzaSy-from-env" } },
+      {
+        select,
+        ask: vi.fn(),
+        log: vi.fn(),
+        listApiModels: vi.fn().mockResolvedValue([]),
+        saveConfig: vi.fn()
+      }
+    );
+
+    expect(select).toHaveBeenNthCalledWith(2, "Select API model:", [
+      "gemini-flash-lite-latest",
+      "gemini-flash-latest",
+      "gemini-3.5-flash-lite",
+      "Enter custom model name"
+    ]);
+    expect(result.model).toBe("gemini-flash-lite-latest");
+  });
+
   it("throws on invalid provider index", async () => {
     await expect(
       promptProviderSelection(
@@ -537,7 +571,7 @@ describe("carrot config commands", () => {
       defaultProvider: "api",
       apiKey: "AIzaSyD-secret-9999",
       apiBaseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
-      apiModel: "gemini-3.5-flash-lite"
+      apiModel: "gemini-flash-lite-latest"
     });
 
     await program.parseAsync(["node", "carrot", "config", "show"]);

@@ -97,15 +97,30 @@ export async function fetchWithTimeout(
       });
 
       if (!response.ok) {
-        if (TRANSIENT_STATUS_CODES.has(response.status) && attempt < maxRetries) {
+        const errorText = await response.text().catch(() => "");
+        const isHardQuotaLimit =
+          response.status === 429 &&
+          /RESOURCE_EXHAUSTED|quota|billing/i.test(errorText);
+
+        if (
+          TRANSIENT_STATUS_CODES.has(response.status) &&
+          !isHardQuotaLimit &&
+          attempt < maxRetries
+        ) {
           clearTimeout(timer);
           options.signal?.removeEventListener("abort", onExternalAbort);
-          const delayMs = baseDelayMs * 2 ** attempt;
+
+          const retryAfterRaw = response.headers.get("retry-after");
+          const retryAfterSec = retryAfterRaw ? Number(retryAfterRaw) : NaN;
+          const delayMs =
+            Number.isFinite(retryAfterSec) && retryAfterSec > 0
+              ? Math.min(retryAfterSec * 1000, 10_000)
+              : baseDelayMs * 2 ** attempt;
+
           await sleep(delayMs, options.signal);
           continue;
         }
 
-        const errorText = await response.text().catch(() => "");
         throw makeError(
           `${options.provider} API returned HTTP ${response.status}${errorText ? `: ${errorText}` : ""}`,
           { statusCode: response.status }

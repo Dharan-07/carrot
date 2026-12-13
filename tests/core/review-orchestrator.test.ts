@@ -176,4 +176,71 @@ describe("orchestrateReview", () => {
     expect(runReview).toHaveBeenCalledTimes(1);
     expect(result.report?.model).toBe("qwen2.5-coder:3b");
   });
+
+  it("builds AST & dependency context when includeContext=true", async () => {
+    const collectChanges = vi.fn().mockResolvedValue({
+      stagedDiff: "diff --git a/src/a.ts b/src/a.ts\n+++ b/src/a.ts\n+const a = 1;",
+      unstagedDiff: "",
+      untrackedFiles: []
+    });
+    const scanRepo = vi.fn().mockResolvedValue({
+      rootPath: "/repo",
+      files: [{ path: "src/a.ts", content: "export const a = 1;" }]
+    });
+    const buildContext = vi.fn().mockResolvedValue({
+      targetAnalyses: [],
+      graph: {
+        analyses: new Map(),
+        importsByFile: new Map(),
+        importedByFile: new Map(),
+        externalDepsByFile: new Map()
+      },
+      relatedFiles: [],
+      retrievedChunks: [],
+      contextPrompt: "### Target File AST Structure\n- src/a.ts",
+      usedEmbeddings: false
+    });
+    const fakeProvider = {
+      name: "ollama",
+      checkAvailability: vi.fn(),
+      selectModel: vi.fn().mockResolvedValue("qwen2.5-coder:3b"),
+      complete: vi.fn()
+    };
+    const resolveProvider = vi.fn().mockResolvedValue(fakeProvider);
+    const runReview = vi.fn().mockResolvedValue({
+      provider: "ollama",
+      model: "qwen2.5-coder:3b",
+      mode: "diff",
+      repositoryPath: "/repo",
+      reviewedFiles: ["src/a.ts"],
+      findings: [],
+      warnings: [],
+      batchesProcessed: 1,
+      durationMs: 50
+    });
+
+    await orchestrateReview(
+      {
+        mode: "diff",
+        repositoryPath: "/repo",
+        runAiReview: true,
+        includeContext: true
+      },
+      { collectChanges, scanRepo, buildContext, resolveProvider, runReview }
+    );
+
+    expect(scanRepo).toHaveBeenCalledWith("/repo");
+    expect(buildContext).toHaveBeenCalledWith(
+      expect.objectContaining({
+        targetFiles: ["src/a.ts"],
+        useEmbeddings: false
+      })
+    );
+    expect(runReview).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        contextPrompt: "### Target File AST Structure\n- src/a.ts"
+      })
+    );
+  });
 });

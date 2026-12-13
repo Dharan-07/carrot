@@ -12,9 +12,10 @@ export async function collectGitChanges(
   repositoryPath: string
 ): Promise<CollectedGitChanges> {
   const gitChanges = await getGitChanges(repositoryPath);
+  const rootPath = gitChanges.rootPath ?? repositoryPath;
 
   const untrackedFiles = await readUntrackedFiles(
-    repositoryPath,
+    rootPath,
     gitChanges.untrackedFiles
   );
 

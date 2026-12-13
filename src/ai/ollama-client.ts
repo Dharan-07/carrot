@@ -14,10 +14,10 @@ export { estimateTokenCount, fitTextToContext, type ContextFitResult };
 
 export const DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434";
 export const DEFAULT_MODEL_PREFERENCES = [
-  "qwen2.5-coder:7b",
-  "qwen2.5-coder:3b"
+  "qwen2.5-coder:3b",
+  "qwen2.5-coder:7b"
 ];
-export const DEFAULT_NUM_CTX = 8192;
+export const DEFAULT_NUM_CTX = 4096;
 export const DEFAULT_TIMEOUT_MS = 120_000;
 export const AVAILABILITY_TIMEOUT_MS = 5_000;
 

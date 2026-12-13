@@ -39,9 +39,13 @@ export interface ReviewCommandOptions {
   apiKey?: string;
   apiBaseUrl?: string;
   numCtx?: string;
+  timeout?: string;
   format?: string;
   out?: string;
   collectOnly?: boolean;
+  chooseModel?: boolean;
+  context?: boolean;
+  embeddings?: boolean;
 }
 
 export interface ConfigSetCommandOptions {
@@ -181,9 +185,13 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
     .option("--api-key <key>", "API key for third-party API provider")
     .option("--api-base-url <url>", "Base URL for third-party API")
     .option("--num-ctx <tokens>", "Context window size in tokens (e.g. 4096 or 8192)")
+    .option("--timeout <ms>", "Request timeout in milliseconds (default 120000)")
     .option("-f, --format <format>", "Output format: terminal or json", "terminal")
     .option("-o, --out <file>", "Write the report to a file")
     .option("--collect-only", "Collect changes/files without running AI inference")
+    .option("--choose-model", "Re-open the interactive model selector even when a model is saved")
+    .option("--context", "Include AST and file dependency context in review prompts")
+    .option("--embeddings", "Enable nomic-embed-text semantic context retrieval")
     .action(async (options: ReviewCommandOptions) => {
       try {
         const mode = resolveReviewMode(options);
@@ -192,6 +200,7 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
         const maxContextTokens =
           parsePositiveIntOption(options.numCtx, "--num-ctx") ??
           savedConfig.numCtx;
+        const timeoutMs = parsePositiveIntOption(options.timeout, "--timeout");
         const repositoryPath = resolve(options.path ?? process.cwd());
 
         let provider: ProviderMode;
@@ -212,7 +221,24 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
           env.CARROT_PROVIDER ??
           savedConfig.defaultProvider ??
           inferProviderFromModel(options.model, Boolean(apiKey));
-        if (explicitProvider) {
+
+        if (options.chooseModel && !options.collectOnly && isInteractive) {
+          const selected = await promptProvider({
+            model: options.model,
+            apiKey: options.apiKey,
+            apiBaseUrl: options.apiBaseUrl,
+            savedConfig: {
+              ...savedConfig,
+              apiModel: undefined,
+              ollamaModel: undefined
+            },
+            env
+          });
+          provider = selected.provider;
+          model = selected.model ?? model;
+          apiKey = selected.apiKey ?? apiKey;
+          apiBaseUrl = selected.apiBaseUrl ?? apiBaseUrl;
+        } else if (explicitProvider) {
           provider = resolveProviderOption(explicitProvider);
           model =
             model ??
@@ -240,11 +266,14 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
           mode,
           repositoryPath,
           runAiReview: !options.collectOnly,
+          includeContext: Boolean(options.context),
+          useEmbeddings: Boolean(options.embeddings),
           provider,
           model,
           apiKey,
           apiBaseUrl,
           maxContextTokens,
+          timeoutMs,
           onProgress:
             format === "json" ? undefined : (message) => log(message)
         });

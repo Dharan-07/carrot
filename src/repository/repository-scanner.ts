@@ -2,7 +2,11 @@ import { execFile } from "node:child_process";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { promisify } from "node:util";
-import { readSafeSourceFile, type SourceFile } from "../utils/safe-file-reader.js";
+import {
+  isAllowedFile,
+  readSafeSourceFile,
+  type SourceFile
+} from "../utils/safe-file-reader.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -11,6 +15,10 @@ export type ScannedFile = SourceFile;
 export interface RepositoryScanResult {
   rootPath: string;
   files: ScannedFile[];
+}
+
+export interface ScanRepositoryOptions {
+  maxFileSizeBytes?: number;
 }
 
 const IGNORED_DIRECTORIES = new Set([
@@ -152,24 +160,36 @@ export async function discoverRepositoryRoot(targetPath: string): Promise<string
 }
 
 /**
+ * Discovers eligible candidate file paths without loading their contents into memory.
+ */
+export async function discoverRepositoryPaths(
+  targetPath: string
+): Promise<{ rootPath: string; paths: string[] }> {
+  const rootPath = await discoverRepositoryRoot(targetPath);
+  const candidatePaths = (await listCandidateFiles(rootPath))
+    .filter((filePath) => isAllowedFile(filePath))
+    .sort((a, b) => a.localeCompare(b));
+
+  return { rootPath, paths: candidatePaths };
+}
+
+/**
  * Scans a repository and returns all eligible, safely readable source files.
  */
 export async function scanRepository(
-  targetPath: string
+  targetPath: string,
+  options: ScanRepositoryOptions = {}
 ): Promise<RepositoryScanResult> {
-  const rootPath = await discoverRepositoryRoot(targetPath);
-  const candidatePaths = await listCandidateFiles(rootPath);
+  const { rootPath, paths } = await discoverRepositoryPaths(targetPath);
 
   const files: ScannedFile[] = [];
 
-  for (const filePath of candidatePaths) {
-    const file = await readSafeSourceFile(rootPath, filePath);
+  for (const filePath of paths) {
+    const file = await readSafeSourceFile(rootPath, filePath, options);
     if (file !== null) {
       files.push(file);
     }
   }
-
-  files.sort((a, b) => a.path.localeCompare(b.path));
 
   return {
     rootPath,

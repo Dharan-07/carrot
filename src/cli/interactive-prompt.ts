@@ -33,28 +33,45 @@ export interface DetectedApiPreset {
   label: string;
   baseUrl: string;
   defaultModel: string;
+  fallbackModels: string[];
 }
 
 const API_PRESETS: DetectedApiPreset[] = [
   {
     label: "OpenAI",
     baseUrl: "https://api.openai.com/v1",
-    defaultModel: "gpt-4o-mini"
+    defaultModel: "gpt-4o-mini",
+    fallbackModels: ["gpt-4o-mini", "gpt-4o", "o4-mini"]
   },
   {
     label: "Gemini",
     baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
-    defaultModel: "gemini-3.5-flash-lite"
+    defaultModel: "gemini-flash-lite-latest",
+    fallbackModels: [
+      "gemini-flash-lite-latest",
+      "gemini-flash-latest",
+      "gemini-3.5-flash-lite"
+    ]
   },
   {
     label: "Groq",
     baseUrl: "https://api.groq.com/openai/v1",
-    defaultModel: "llama-3.3-70b-versatile"
+    defaultModel: "llama-3.3-70b-versatile",
+    fallbackModels: [
+      "llama-3.3-70b-versatile",
+      "qwen-2.5-coder-32b",
+      "mixtral-8x7b-32768"
+    ]
   },
   {
     label: "OpenRouter",
     baseUrl: "https://openrouter.ai/api/v1",
-    defaultModel: "qwen/qwen-2.5-coder-32b-instruct"
+    defaultModel: "qwen/qwen-2.5-coder-32b-instruct",
+    fallbackModels: [
+      "qwen/qwen-2.5-coder-32b-instruct",
+      "anthropic/claude-3.5-sonnet",
+      "openai/gpt-4o-mini"
+    ]
   }
 ];
 
@@ -99,7 +116,7 @@ export function detectApiPresetFromKey(
   apiKey: string
 ): DetectedApiPreset | undefined {
   const key = apiKey.trim();
-  if (key.startsWith("AIza")) {
+  if (key.startsWith("AIza") || key.startsWith("AQ.")) {
     return API_PRESETS[1];
   }
   if (key.startsWith("gsk_")) {
@@ -123,18 +140,31 @@ function normalizeModelId(id: string): string {
   return id.startsWith("models/") ? id.slice("models/".length) : id;
 }
 
+const NON_TEXT_CHAT_MODEL_PATTERN =
+  /(?:^|[-_/])(tts|image|imagen|veo|embed|embedding|whisper|dall-e|moderation|audio|realtime|aqa)(?:$|[-_/])/i;
+
+function isTextChatModel(id: string): boolean {
+  return !NON_TEXT_CHAT_MODEL_PATTERN.test(id);
+}
+
 function buildApiModelChoices(
   fetchedModels: string[],
-  suggestedModel: string
+  suggestedModel: string,
+  fallbackModels: string[] = []
 ): string[] {
   const unique = new Set<string>();
-  const normalizedFetched = fetchedModels.map(normalizeModelId).filter(Boolean);
+  const normalizedFetched = fetchedModels
+    .map(normalizeModelId)
+    .filter((id) => Boolean(id) && isTextChatModel(id));
 
   if (suggestedModel) {
     unique.add(suggestedModel);
   }
 
-  for (const id of normalizedFetched) {
+  const pool =
+    normalizedFetched.length > 0 ? normalizedFetched : fallbackModels;
+
+  for (const id of pool) {
     if (unique.size >= MAX_DISPLAYED_MODELS) {
       break;
     }
@@ -284,12 +314,11 @@ export async function promptProviderSelection(
       env.OPENAI_BASE_URL ??
       saved.apiBaseUrl ??
       "";
-    let model =
-      input.model ?? env.CARROT_MODEL ?? env.OPENAI_MODEL ?? saved.apiModel;
-    let promptedForDetails = false;
+    let model = input.model ?? env.CARROT_MODEL ?? env.OPENAI_MODEL;
+    let promptedForApiConfig = false;
 
     if (!apiKey.trim()) {
-      promptedForDetails = true;
+      promptedForApiConfig = true;
       const enteredKey = (await ask("Enter API key: ")).trim();
       if (!enteredKey) {
         throw new Error("API key is required for API mode.");
@@ -303,9 +332,10 @@ export async function promptProviderSelection(
     if (!apiBaseUrl) {
       if (detected) {
         apiBaseUrl = detected.baseUrl;
+        promptedForApiConfig = true;
         log(`Detected ${detected.label} API from key.`);
       } else {
-        promptedForDetails = true;
+        promptedForApiConfig = true;
         const apiChoiceIdx = await select("Select API service:", [
           ...API_PRESETS.map((p) => p.label),
           "Custom URL"
@@ -329,12 +359,15 @@ export async function promptProviderSelection(
       selectedPreset?.defaultModel ?? API_PRESETS[0].defaultModel;
 
     if (!model) {
-      promptedForDetails = true;
       const fetchedModels = await listApiModels(
         apiBaseUrl.trim(),
         apiKey.trim()
       ).catch(() => []);
-      const modelChoices = buildApiModelChoices(fetchedModels, suggestedModel);
+      const modelChoices = buildApiModelChoices(
+        fetchedModels,
+        suggestedModel,
+        selectedPreset?.fallbackModels ?? []
+      );
       const modelIdx = await select("Select API model:", modelChoices);
 
       if (modelChoices[modelIdx] === CUSTOM_MODEL_OPTION) {
@@ -348,21 +381,19 @@ export async function promptProviderSelection(
     }
 
     const needsSave =
-      promptedForDetails &&
+      promptedForApiConfig &&
       (apiKey.trim() !== saved.apiKey ||
-        apiBaseUrl.trim() !== saved.apiBaseUrl ||
-        model !== saved.apiModel);
+        apiBaseUrl.trim() !== saved.apiBaseUrl);
 
     if (needsSave) {
-      const saveIdx = await select("Save API settings for future runs?", [
+      const saveIdx = await select("Save API key & URL for future runs?", [
         "Yes",
         "No"
       ]);
       if (saveIdx === 0) {
         await saveConfig({
           apiKey: apiKey.trim(),
-          apiBaseUrl: apiBaseUrl.trim(),
-          apiModel: model
+          apiBaseUrl: apiBaseUrl.trim()
         });
         log("Saved API settings for future runs.");
       }

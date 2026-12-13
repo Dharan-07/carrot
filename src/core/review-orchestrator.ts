@@ -11,6 +11,11 @@ import {
   type ReviewEngineOptions
 } from "../ai/review-engine.js";
 import {
+  buildReviewContext,
+  type BuiltReviewContext
+} from "../intelligence/context-builder.js";
+import { extractFilesFromDiff } from "../ai/prompts/review-prompt.js";
+import {
   collectGitChanges,
   type CollectedGitChanges
 } from "../git/change-collector.js";
@@ -25,6 +30,8 @@ export interface ReviewOptions {
   mode: ReviewMode;
   repositoryPath: string;
   runAiReview?: boolean;
+  includeContext?: boolean;
+  useEmbeddings?: boolean;
   provider?: ProviderMode | LLMProvider;
   model?: string;
   apiKey?: string;
@@ -42,6 +49,7 @@ export interface ReviewDependencies {
     input: ReviewEngineInput,
     options: ReviewEngineOptions
   ) => Promise<CodeReviewReport>;
+  buildContext?: typeof buildReviewContext;
 }
 
 export type ReviewResult =
@@ -82,6 +90,7 @@ export async function orchestrateReview(
   const scanRepo = deps.scanRepo ?? scanRepository;
   const resolveProvider = deps.resolveProvider ?? resolveLLMProvider;
   const runReview = deps.runReview ?? runCodeReview;
+  const buildContext = deps.buildContext ?? buildReviewContext;
 
   let baseResult: ReviewResult;
   let reviewInput: ReviewEngineInput;
@@ -148,11 +157,51 @@ export async function orchestrateReview(
         timeoutMs: options.timeoutMs
       });
 
+  let contextPrompt: string | undefined;
+  if (options.includeContext || options.useEmbeddings) {
+    options.onProgress?.("Building AST & dependency context...");
+    const repoFiles =
+      baseResult.mode === "all"
+        ? baseResult.scan.files
+        : (await scanRepo(options.repositoryPath)).files;
+
+    const targetFiles =
+      baseResult.mode === "all"
+        ? repoFiles.map((f) => f.path)
+        : Array.from(
+            new Set([
+              ...extractFilesFromDiff(baseResult.changes.stagedDiff),
+              ...extractFilesFromDiff(baseResult.changes.unstagedDiff),
+              ...baseResult.changes.untrackedFiles.map((f) => f.path)
+            ])
+          );
+
+    const queryText =
+      baseResult.mode === "diff"
+        ? [
+            baseResult.changes.stagedDiff,
+            baseResult.changes.unstagedDiff,
+            ...baseResult.changes.untrackedFiles.map((f) => f.content)
+          ]
+            .filter(Boolean)
+            .join("\n")
+        : undefined;
+
+    const built: BuiltReviewContext = await buildContext({
+      targetFiles,
+      repositoryFiles: repoFiles,
+      queryText,
+      useEmbeddings: Boolean(options.useEmbeddings)
+    });
+    contextPrompt = built.contextPrompt || undefined;
+  }
+
   const report = await runReview(reviewInput, {
     provider,
     model: options.model,
     maxContextTokens: options.maxContextTokens,
     timeoutMs: options.timeoutMs,
+    contextPrompt,
     onProgress: options.onProgress
   });
 

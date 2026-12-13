@@ -30,10 +30,14 @@ Collects code from a target repository in one of two mutually exclusive modes (`
 | `--model <name>` | `-m` | Override model name (e.g. `qwen2.5-coder:3b`, `gpt-4o-mini`) | Auto-selected |
 | `--api-key <key>` | — | API key for third-party API provider | `CARROT_API_KEY` / `OPENAI_API_KEY` |
 | `--api-base-url <url>` | — | Base URL for third-party API | Auto-detected from key or `https://api.openai.com/v1` |
-| `--num-ctx <tokens>` | — | Context window size in tokens (e.g. `4096`, `8192`) | `8192` |
+| `--num-ctx <tokens>` | — | Context window size in tokens (e.g. `4096`, `8192`) | `4096` (Ollama) / `8192` (review cap) |
+| `--timeout <ms>` | — | Request timeout in milliseconds | `120000` |
 | `--format <format>` | `-f` | Output format: `terminal` or `json` | `terminal` |
-| `--out <file>` | `-o` | Write report output to a file | — |
+| `-o, --out <file>` | `-o` | Write report output to a file | — |
 | `--collect-only` | — | Collect Git changes or scan files without running AI inference | `false` |
+| `--choose-model` | — | Re-open the interactive model selector even when a model is saved | `false` |
+| `--context` | — | Include AST and file dependency context in review prompts | `false` |
+| `--embeddings` | — | Enable `nomic-embed-text` semantic context retrieval | `false` |
 
 ```powershell
 # Interactive mode (arrow-key menu: API or Ollama; auto-detects Gemini/Groq/OpenRouter/OpenAI from key)

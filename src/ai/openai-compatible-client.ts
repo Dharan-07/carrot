@@ -9,8 +9,8 @@ import {
 
 export const DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1";
 export const DEFAULT_OPENAI_MODEL = "gpt-4o-mini";
-export const DEFAULT_API_TIMEOUT_MS = 60_000;
-export const API_AVAILABILITY_TIMEOUT_MS = 5_000;
+export const DEFAULT_API_TIMEOUT_MS = 120_000;
+export const API_AVAILABILITY_TIMEOUT_MS = 10_000;
 
 export interface OpenAICompatibleConfig {
   providerName?: string;
@@ -35,6 +35,13 @@ interface RawChatCompletionResponse {
     completion_tokens?: number;
   };
   error?: { message?: string } | string;
+}
+
+function normalizeBaseUrl(rawUrl: string): string {
+  return rawUrl
+    .trim()
+    .replace(/\/+$/, "")
+    .replace(/\/(chat\/completions|models)$/i, "");
 }
 
 function inferProviderLabel(baseUrl: string): string {
@@ -78,7 +85,7 @@ export class OpenAICompatibleClient implements LLMProvider {
   private readonly fetchFn: typeof fetch;
 
   constructor(config: OpenAICompatibleConfig = {}) {
-    this.baseUrl = (config.baseUrl ?? DEFAULT_OPENAI_BASE_URL).replace(/\/+$/, "");
+    this.baseUrl = normalizeBaseUrl(config.baseUrl ?? DEFAULT_OPENAI_BASE_URL);
     this.name = config.providerName ?? inferProviderLabel(this.baseUrl);
     this.apiKey = config.apiKey?.trim() || undefined;
     this.defaultModel = config.defaultModel ?? DEFAULT_OPENAI_MODEL;
@@ -112,11 +119,16 @@ export class OpenAICompatibleClient implements LLMProvider {
 
       const data = (await response.json()) as {
         data?: Array<{ id?: string }>;
+        models?: Array<{ id?: string; name?: string }>;
       };
 
-      const models = Array.isArray(data.data)
-        ? data.data.map((m) => m.id).filter((id): id is string => Boolean(id))
-        : [];
+      const rawList = Array.isArray(data.data)
+        ? data.data.map((m) => m.id)
+        : Array.isArray(data.models)
+          ? data.models.map((m) => m.id ?? m.name)
+          : [];
+
+      const models = rawList.filter((id): id is string => Boolean(id));
 
       return {
         available: true,
@@ -195,10 +207,19 @@ export class OpenAICompatibleClient implements LLMProvider {
       const data = (await response.json()) as RawChatCompletionResponse;
       this.throwIfErrorPayload(data);
 
+      const firstChoice = data.choices?.[0];
+      const content = firstChoice?.message?.content ?? "";
+      if (!content && firstChoice?.finish_reason === "length") {
+        throw new LLMProviderError(
+          `${this.name} response was cut off (finish_reason=length) before producing output.`,
+          { provider: this.name }
+        );
+      }
+
       return {
         provider: this.name,
         model: data.model ?? model,
-        content: data.choices?.[0]?.message?.content ?? "",
+        content,
         done: true,
         totalDurationMs: Date.now() - startTime,
         promptTokens: data.usage?.prompt_tokens,

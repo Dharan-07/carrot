@@ -1,5 +1,5 @@
 import { lstat, readFile, realpath } from "node:fs/promises";
-import { extname, isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, extname, isAbsolute, relative, resolve, sep } from "node:path";
 
 export interface SourceFile {
   path: string;
@@ -24,10 +24,34 @@ export const ALLOWED_EXTENSIONS = new Set([
   ".yml"
 ]);
 
+export const IGNORED_FILENAMES = new Set([
+  "package-lock.json",
+  "pnpm-lock.yaml",
+  "yarn.lock",
+  "bun.lockb",
+  "cargo.lock",
+  "composer.lock",
+  "poetry.lock"
+]);
+
+export interface SafeReadOptions {
+  maxFileSizeBytes?: number;
+}
+
+const IGNORED_SUFFIXES = [".min.js", ".min.mjs", ".min.cjs", ".bundle.js", ".d.ts"];
+
 /**
- * Checks whether the file extension is in the supported source-file allowlist.
+ * Checks whether the file extension is in the supported source-file allowlist
+ * and the filename is not a generated lockfile or minified/declaration artifact.
  */
 export function isAllowedFile(filePath: string): boolean {
+  const name = basename(filePath).toLowerCase();
+  if (IGNORED_FILENAMES.has(name)) {
+    return false;
+  }
+  if (IGNORED_SUFFIXES.some((suffix) => name.endsWith(suffix))) {
+    return false;
+  }
   return ALLOWED_EXTENSIONS.has(extname(filePath).toLowerCase());
 }
 
@@ -52,8 +76,11 @@ export function isInsideDirectory(directory: string, target: string): boolean {
  */
 export async function readSafeSourceFile(
   rootDir: string,
-  filePath: string
+  filePath: string,
+  options: SafeReadOptions = {}
 ): Promise<SourceFile | null> {
+  const maxFileSize = options.maxFileSizeBytes ?? MAX_FILE_SIZE;
+
   if (!isAllowedFile(filePath)) {
     return null;
   }
@@ -79,14 +106,14 @@ export async function readSafeSourceFile(
       return null;
     }
 
-    if (fileInfo.size > MAX_FILE_SIZE) {
+    if (fileInfo.size > maxFileSize) {
       return null;
     }
 
     const content = await readFile(actualPath);
 
     // Check actual bytes too, in case the file changed after lstat.
-    if (content.length > MAX_FILE_SIZE) {
+    if (content.length > maxFileSize) {
       return null;
     }
 

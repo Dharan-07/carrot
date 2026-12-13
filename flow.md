@@ -4,11 +4,11 @@
 
 ---
 
-## Overall System Flow (Current State — MVP Complete)
+## Overall System Flow (Current State — Phases 1–6 Complete)
 
 ```text
                        CARROT CLI (src/cli/index.ts)
-        carrot review [--diff | --all] [--provider ...] [--format terminal|json]
+     carrot review [--diff | --all] [--context] [--embeddings] [--format terminal|json]
                                    │
                                    ▼
                  REVIEW ORCHESTRATOR (src/core/review-orchestrator.ts)
@@ -21,9 +21,12 @@
                  |                                   |
                  +-----------------+-----------------+
                                    │
-                                   ▼
-                   src/utils/safe-file-reader.ts
-                   (shared security & size/binary checks)
+                                   ▼ (optional --context / --embeddings)
+                 [Phase 6: Code Intelligence (src/intelligence/)]
+                   ├── analyzeSourceAst() (TS/JS functions, classes, imports)
+                   ├── buildDependencyGraph() (imports & reverse callers)
+                   ├── chunkRepositoryFiles() (AST-boundary chunking)
+                   └── EmbeddingRetriever (nomic-embed-text cosine retrieval)
                                    │
                                    ▼ (unless --collect-only)
                  [Phase 4: Dynamic AI Provider Layer]
@@ -34,7 +37,7 @@
                                    ▼
                  [Phase 5: AI Review, Validation & Reporting]
                  runCodeReview() (src/ai/review-engine.ts)
-                   ├── buildDiffReviewBatches / buildFileReviewBatches
+                   ├── buildDiffReviewBatches / buildFileReviewBatches (+ contextPrompt)
                    ├── provider.complete(..., format: "json")
                    └── validateAndFilterFindings() (Zod + evidence + dedupe)
                                    │
@@ -221,7 +224,7 @@ Unified LLMProvider interface                      [src/ai/llm-provider.ts]
 - **`src/ai/http-utils.ts`**
   - Shared `fetchWithTimeout` (timeout + external `AbortSignal` + HTTP status error handling) and `readLineStream` (chunked UTF-8 line decoder shared by Ollama NDJSON and OpenAI SSE streams).
 - **`src/ai/ollama-client.ts`**
-  - Exports `OllamaClient`, `OllamaError`, `DEFAULT_OLLAMA_BASE_URL` (`http://127.0.0.1:11434`), `DEFAULT_NUM_CTX` (`8192`), `DEFAULT_TIMEOUT_MS` (`120_000`), plus `asLLMProvider()` and `complete()`.
+  - Defaults: `DEFAULT_OLLAMA_BASE_URL` (`http://127.0.0.1:11434`), `DEFAULT_NUM_CTX` (`4096`), `DEFAULT_TIMEOUT_MS` (`120_000`), preferring `qwen2.5-coder:3b` first for 4 GB VRAM safety.
 - **`src/ai/openai-compatible-client.ts`**
   - Exports `OpenAICompatibleClient` implementing `LLMProvider` against `/models` and `/chat/completions` (`Bearer` auth, `response_format` JSON mode, SSE streaming, token usage extraction).
 - **`src/ai/provider-factory.ts`**
@@ -290,8 +293,54 @@ formatTerminalReport(report) / formatJsonReport(report)  [src/output/*.ts]
 
 ---
 
+## Phase 6 — Code Intelligence (`Completed`)
+
+### Purpose
+Give the AI reviewer structural understanding of the codebase beyond raw text: TS/JS AST parsing, bidirectional file dependency mapping, AST-boundary semantic chunking, `nomic-embed-text` vector retrieval, and retrieval quality evaluation.
+
+### Flow
+
+```text
+buildReviewContext({ targetFiles, repositoryFiles, queryText, useEmbeddings })
+   │                                               [src/intelligence/context-builder.ts]
+   ├──► buildDependencyGraph(repositoryFiles)      [src/intelligence/dependency-graph.ts]
+   │       ├── analyzeSourceAst() per TS/JS file   [src/intelligence/ast-analyzer.ts]
+   │       │     (imports, exports, functions, arrow fns, classes, methods, interfaces, types, enums)
+   │       └── Resolves relative & TS ESM ".js" -> ".ts" imports
+   │             ├── importsByFile   (what target depends on)
+   │             └── importedByFile  (what files call/depend on target)
+   │
+   ├──► getRelatedFiles(graph, targetFiles, maxDepth)
+   │
+   └──► (if useEmbeddings && nomic-embed-text available)
+           ├── chunkRepositoryFiles()              [src/intelligence/chunker.ts]
+           │     (keeps functions/classes cohesive; splits oversized blocks with line overlap)
+           └── EmbeddingRetriever                  [src/intelligence/embedding-retriever.ts]
+                 ├── Ollama /api/embed (or /api/embeddings fallback)
+                 ├── Cosine similarity search -> top-K semantic chunks
+                 └── evaluateRetrievalQuality() -> Recall@K & MRR
+   │
+   ▼
+Returns token-budgeted contextPrompt injected into runCodeReview()
+```
+
+### Modules & Responsibilities
+- **`src/intelligence/ast-analyzer.ts`**: Zero-dependency comment/string-aware TS/JS tokenizer and structural AST analyzer (`analyzeSourceAst`, `detectAstLanguage`).
+- **`src/intelligence/dependency-graph.ts`**: Bidirectional import/caller graph (`buildDependencyGraph`, `resolveRelativeImport`, `getRelatedFiles`).
+- **`src/intelligence/chunker.ts`**: AST-boundary code chunker with overlapping line-window splitting for large blocks (`chunkSourceFile`, `chunkRepositoryFiles`).
+- **`src/intelligence/embedding-retriever.ts`**: Ollama `nomic-embed-text` embedding client, cosine similarity search, and `evaluateRetrievalQuality` (Recall@K & MRR).
+- **`src/intelligence/context-builder.ts`**: Combines AST summaries, dependency graph neighbors, and semantic chunks into a token-budgeted `contextPrompt` (`buildReviewContext`).
+
+### Tests
+- `tests/intelligence/ast-analyzer.test.ts` (3 tests)
+- `tests/intelligence/dependency-graph.test.ts` (2 tests)
+- `tests/intelligence/chunker.test.ts` (2 tests)
+- `tests/intelligence/embedding-retriever.test.ts` (3 tests)
+- `tests/intelligence/context-builder.test.ts` (1 test)
+
+---
+
 ## Upcoming Phases (Pending)
 
-- **Phase 6 — Code Intelligence** (`src/intelligence/`)
 - **Phase 7 — Autonomous Test Engineer** (`src/testing/`)
 - **Phase 8 — Hardening and Release**

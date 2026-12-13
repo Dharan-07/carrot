@@ -36,6 +36,7 @@ export interface ReviewEngineOptions {
   maxRetries?: number;
   temperature?: number;
   timeoutMs?: number;
+  contextPrompt?: string;
   onProgress?: (message: string) => void;
 }
 
@@ -84,7 +85,7 @@ async function reviewSingleBatch(
   options: ReviewEngineOptions
 ): Promise<{ findings: ReviewFinding[]; warnings: string[] }> {
   const maxRetries = options.maxRetries ?? 1;
-  const messages: LLMMessage[] = buildReviewMessages(batch);
+  const messages: LLMMessage[] = buildReviewMessages(batch, options.contextPrompt);
   let lastError: unknown;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -148,6 +149,9 @@ async function reviewSingleBatch(
     : new FindingValidationError("Failed to obtain valid review findings from model");
 }
 
+export const DEFAULT_MAX_BATCH_INPUT_TOKENS = 2500;
+const PROMPT_RESERVE_TOKENS = 2048;
+
 /**
  * Runs AI code review over collected Git changes or scanned repository files,
  * validating and deduplicating all findings.
@@ -158,11 +162,15 @@ export async function runCodeReview(
 ): Promise<CodeReviewReport> {
   const startTime = Date.now();
   const maxContextTokens = options.maxContextTokens ?? 8192;
+  const batchContextTokens = Math.min(
+    maxContextTokens,
+    DEFAULT_MAX_BATCH_INPUT_TOKENS + PROMPT_RESERVE_TOKENS
+  );
 
   const batches =
     input.mode === "diff"
-      ? buildDiffReviewBatches(input.changes, maxContextTokens)
-      : buildFileReviewBatches(input.scan.files, maxContextTokens);
+      ? buildDiffReviewBatches(input.changes, batchContextTokens, PROMPT_RESERVE_TOKENS)
+      : buildFileReviewBatches(input.scan.files, batchContextTokens, PROMPT_RESERVE_TOKENS);
 
   const reviewedFiles = Array.from(
     new Set(batches.flatMap((batch) => batch.validFiles))

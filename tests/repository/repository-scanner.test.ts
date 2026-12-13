@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
+  discoverRepositoryPaths,
   discoverRepositoryRoot,
   scanRepository
 } from "../../src/repository/repository-scanner.js";
@@ -127,13 +128,20 @@ describe("repository-scanner", () => {
       ]);
     });
 
-    it("filters unsupported extensions, oversized files, and binary files", async () => {
+    it("filters unsupported extensions, lockfiles, oversized files, and binary files", async () => {
       initGitRepo(tempDir);
 
       writeFileSync(join(tempDir, "valid.ts"), "export const ok = true;\n");
+      writeFileSync(join(tempDir, "package-lock.json"), '{"lockfileVersion": 3}');
+      writeFileSync(join(tempDir, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+      writeFileSync(join(tempDir, "vendor.min.js"), "console.log(1);");
+      writeFileSync(join(tempDir, "types.d.ts"), "export type X = string;");
       writeFileSync(join(tempDir, "image.png"), "png-data");
       writeFileSync(join(tempDir, "huge.ts"), "a".repeat(1024 * 1024 + 1));
       writeFileSync(join(tempDir, "binary.ts"), Buffer.from([0, 1, 2, 3]));
+
+      const discovered = await discoverRepositoryPaths(tempDir);
+      expect(discovered.paths).toEqual(["binary.ts", "huge.ts", "valid.ts"]);
 
       const result = await scanRepository(tempDir);
 

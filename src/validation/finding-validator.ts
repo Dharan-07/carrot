@@ -27,6 +27,24 @@ const SEVERITY_RANK: Record<FindingSeverity, number> = {
   info: 4
 };
 
+const SEVERITY_ALIASES: Record<string, FindingSeverity> = {
+  critical: "critical",
+  blocker: "critical",
+  severe: "critical",
+  high: "high",
+  error: "high",
+  major: "high",
+  medium: "medium",
+  moderate: "medium",
+  warning: "medium",
+  warn: "medium",
+  low: "low",
+  minor: "low",
+  info: "info",
+  note: "info",
+  suggestion: "info"
+};
+
 const CATEGORY_ALIASES: Record<string, FindingCategory> = {
   bug: "bug",
   bugs: "bug",
@@ -116,7 +134,9 @@ function normalizeRawFinding(raw: unknown): unknown {
 
   if (typeof record.severity === "string") {
     const normalized = record.severity.trim().toLowerCase();
-    if ((SEVERITY_ORDER as readonly string[]).includes(normalized)) {
+    if (SEVERITY_ALIASES[normalized]) {
+      record.severity = SEVERITY_ALIASES[normalized];
+    } else if ((SEVERITY_ORDER as readonly string[]).includes(normalized)) {
       record.severity = normalized;
     }
   }
@@ -132,8 +152,11 @@ function normalizeRawFinding(raw: unknown): unknown {
     record.file = record.file.trim().replaceAll("\\", "/").replace(/^\.\//, "");
   }
 
-  if (typeof record.line === "string" && /^\d+$/.test(record.line.trim())) {
-    record.line = Number.parseInt(record.line.trim(), 10);
+  if (typeof record.line === "string") {
+    const lineMatch = record.line.trim().match(/^L?(\d+)(?:\s*-\s*\d+)?$/i);
+    if (lineMatch?.[1]) {
+      record.line = Number.parseInt(lineMatch[1], 10);
+    }
   }
 
   return record;

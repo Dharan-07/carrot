@@ -93,26 +93,26 @@ describe("OllamaClient", () => {
   });
 
   describe("selectModel", () => {
-    it("prefers qwen2.5-coder:7b when both 7b and 3b are installed", async () => {
+    it("prefers qwen2.5-coder:3b when both 3b and 7b are installed to fit 4 GB VRAM", async () => {
       const fetchFn = vi.fn().mockResolvedValue(
         createJsonResponse({
-          models: [{ name: "qwen2.5-coder:3b" }, { name: "qwen2.5-coder:7b" }]
-        })
-      );
-
-      const client = new OllamaClient({ fetchFn });
-      await expect(client.selectModel()).resolves.toBe("qwen2.5-coder:7b");
-    });
-
-    it("falls back to qwen2.5-coder:3b when 7b is not installed", async () => {
-      const fetchFn = vi.fn().mockResolvedValue(
-        createJsonResponse({
-          models: [{ name: "llama3.2:1b" }, { name: "qwen2.5-coder:3b" }]
+          models: [{ name: "qwen2.5-coder:7b" }, { name: "qwen2.5-coder:3b" }]
         })
       );
 
       const client = new OllamaClient({ fetchFn });
       await expect(client.selectModel()).resolves.toBe("qwen2.5-coder:3b");
+    });
+
+    it("falls back to qwen2.5-coder:7b when 3b is not installed", async () => {
+      const fetchFn = vi.fn().mockResolvedValue(
+        createJsonResponse({
+          models: [{ name: "llama3.2:1b" }, { name: "qwen2.5-coder:7b" }]
+        })
+      );
+
+      const client = new OllamaClient({ fetchFn });
+      await expect(client.selectModel()).resolves.toBe("qwen2.5-coder:7b");
     });
 
     it("matches :latest when tag is omitted and throws if requested model is missing", async () => {

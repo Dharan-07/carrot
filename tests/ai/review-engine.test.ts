@@ -203,4 +203,24 @@ describe("runCodeReview", () => {
     expect(report.findings).toHaveLength(1);
     expect(report.findings[0].title).toBe("Hardcoded secret");
   });
+
+  it("caps each review batch at ~2500 input tokens even with large maxContextTokens", async () => {
+    const provider = createMockProvider([JSON.stringify({ findings: [] })]);
+    const files = [
+      { path: "a.ts", content: "x".repeat(7000) },
+      { path: "b.ts", content: "y".repeat(7000) }
+    ];
+
+    const report = await runCodeReview(
+      {
+        mode: "all",
+        repositoryPath: "/repo",
+        scan: { rootPath: "/repo", files }
+      },
+      { provider, maxContextTokens: 8192 }
+    );
+
+    expect(report.batchesProcessed).toBe(2);
+    expect(provider.complete).toHaveBeenCalledTimes(2);
+  });
 });
