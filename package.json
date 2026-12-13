@@ -2,9 +2,14 @@
   "type": "module",
   "name": "carrot",
   "version": "1.0.0",
-  "main": "index.js",
+  "main": "dist/cli/index.js",
+  "bin": {
+    "carrot": "./dist/cli/index.js"
+  },
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "build": "tsc",
+    "carrot": "tsx src/cli/index.ts",
+    "test": "vitest run",
     "test-pandra-punda": "vitest run"
   },
   "keywords": [],

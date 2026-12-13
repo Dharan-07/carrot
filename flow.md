@@ -7,21 +7,23 @@
 ## Overall System Flow (Current State)
 
 ```text
-                  +---------------------------+
-                  |     INPUT COLLECTION      |
-                  +-------------+-------------+
-                                |
-          +---------------------+---------------------+
-          |                                           |
-          v                                           v
-  [Phase 1: Git Changes]                   [Phase 2: Full Repo Scan]
-  collectGitChanges(repoPath)              scanRepository(targetPath)
-          |                                           |
-          +---------------------+---------------------+
-                                |
-                                v
-               src/utils/safe-file-reader.ts
-               (shared security & size/binary checks)
+                       CARROT CLI (src/cli/index.ts)
+                      carrot review --diff | --all
+                                   │
+                                   ▼
+                 REVIEW ORCHESTRATOR (src/core/review-orchestrator.ts)
+                                   │
+                 +-----------------+-----------------+
+                 | --diff                            | --all
+                 v                                   v
+      [Phase 1: Git Changes]              [Phase 2: Full Repo Scan]
+      collectGitChanges(repoPath)         scanRepository(targetPath)
+                 |                                   |
+                 +-----------------+-----------------+
+                                   |
+                                   v
+                   src/utils/safe-file-reader.ts
+                   (shared security & size/binary checks)
 ```
 
 ---
@@ -124,9 +126,53 @@ Sorts files by path and returns RepositoryScanResult { rootPath, files: ScannedF
 
 ---
 
+## Phase 3 — CLI and Review Orchestration (`Completed`)
+
+### Purpose
+Provide a terminal interface (`carrot review`) powered by Commander, validate CLI flags, and route execution through a central review orchestrator that connects Phase 1 (Git changes) and Phase 2 (Repository scanner).
+
+### Flow
+
+```text
+carrot review [--diff | --all] [--path <dir>]      [src/cli/index.ts]
+   │
+   ├──► resolveReviewMode({ diff, all })
+   │       ├── Rejects missing flags or --diff + --all together
+   │       └── Returns "diff" | "all"
+   │
+   └──► orchestrateReview({ mode, repositoryPath, onProgress })   [src/core/review-orchestrator.ts]
+           │
+           ├── mode === "diff"
+           │     └── collectGitChanges(repositoryPath)            [Phase 1]
+           │           └── Returns { mode: "diff", repositoryPath, changes, hasChanges }
+           │
+           └── mode === "all"
+                 └── scanRepository(repositoryPath)               [Phase 2]
+                       └── Returns { mode: "all", repositoryPath, scan, fileCount }
+   │
+   ▼
+CLI prints progress updates and summary (or Error + exitCode = 1)
+```
+
+### Modules & Changes
+- **`src/core/review-orchestrator.ts`**
+  - Exports `ReviewMode`, `ReviewOptions`, `ReviewDependencies`, `ReviewResult`, and `orchestrateReview`.
+  - Uses dependency injection (`deps`) so unit tests can mock input providers while integration tests run against real repositories.
+- **`src/cli/index.ts`**
+  - Exports `resolveReviewMode`, `createCliProgram`, and `ReviewCommandOptions` / `CliDependencies`.
+  - Configures Commander (`carrot review --diff`, `--all`, `-p, --path <directory>`), progress logging, and structured error handling (`process.exitCode = 1`).
+  - Guards `parseAsync(process.argv)` with `isMainModule()` so importing `createCliProgram` in tests does not auto-execute CLI parsing.
+- **`package.json`**
+  - Added `"bin": { "carrot": "./dist/cli/index.js" }`, `"build": "tsc"`, `"carrot": "tsx src/cli/index.ts"`, and `"test": "vitest run"`.
+
+### Tests
+- `tests/core/review-orchestrator.test.ts` (4 tests, including real Git repo integration)
+- `tests/cli/cli.test.ts` (8 tests covering mode validation, `--diff`, `--all`, and error handling)
+
+---
+
 ## Upcoming Phases (Pending)
 
-- **Phase 3 — CLI and Review Orchestration** (`src/cli/index.ts`, `src/core/review-orchestrator.ts`)
 - **Phase 4 — Ollama Integration** (`src/ai/ollama-client.ts`)
 - **Phase 5 — AI Code Review** (`src/ai/review-engine.ts`, `src/validation/`, `src/output/`)
 - **Phase 6 — Code Intelligence** (`src/intelligence/`)

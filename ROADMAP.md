@@ -52,14 +52,16 @@
 
 **Objective:** Make Carrot usable through terminal commands.
 
-- [ ] Configure Commander.
-- [ ] Implement `carrot review --diff`.
-- [ ] Implement `carrot review --all`.
-- [ ] Validate command arguments.
-- [ ] Implement review orchestrator.
-- [ ] Connect Git provider.
-- [ ] Connect repository scanner.
-- [ ] Add terminal progress and error messages.
+- [x] Configure Commander.
+- [x] Implement `carrot review --diff`.
+- [x] Implement `carrot review --all`.
+- [x] Validate command arguments.
+- [x] Implement review orchestrator.
+- [x] Connect Git provider.
+- [x] Connect repository scanner.
+- [x] Add terminal progress and error messages.
+
+**Status:** Completed.
 
 ---
 
