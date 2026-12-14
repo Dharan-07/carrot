@@ -187,12 +187,23 @@ export function validateAndFilterFindings(
   let rawItems: unknown[];
   if (Array.isArray(payload)) {
     rawItems = payload;
-  } else if (
-    payload &&
-    typeof payload === "object" &&
-    Array.isArray((payload as { findings?: unknown }).findings)
-  ) {
-    rawItems = (payload as { findings: unknown[] }).findings;
+  } else if (payload && typeof payload === "object") {
+    const obj = payload as Record<string, unknown>;
+    if (Array.isArray(obj.findings)) {
+      rawItems = obj.findings;
+    } else if (Object.keys(obj).length === 0) {
+      // Small local models with JSON mode frequently emit `{}` when no issues exist.
+      rawItems = [];
+    } else if (
+      (obj.severity !== undefined || obj.title !== undefined) &&
+      (obj.file !== undefined || obj.path !== undefined)
+    ) {
+      rawItems = [obj];
+    } else {
+      throw new FindingValidationError(
+        'Model JSON must be an object with a "findings" array'
+      );
+    }
   } else {
     throw new FindingValidationError(
       'Model JSON must be an object with a "findings" array'

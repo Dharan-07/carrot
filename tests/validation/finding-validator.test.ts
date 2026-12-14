@@ -177,4 +177,23 @@ describe("validateAndFilterFindings", () => {
       suggestion: "Use parameterized queries instead."
     });
   });
+
+  it("handles empty object {} and single unwrapped finding objects from small models", () => {
+    expect(validateAndFilterFindings("{}", ["src/a.ts"]).findings).toEqual([]);
+
+    const singleResult = validateAndFilterFindings(
+      JSON.stringify({
+        severity: "low",
+        category: "maintainability",
+        file: "src/a.ts",
+        line: 3,
+        title: "Single finding",
+        evidence: "let y;",
+        description: "Unused variable declared here.",
+        suggestion: "Remove the unused variable."
+      }),
+      ["src/a.ts"]
+    );
+    expect(singleResult.findings).toHaveLength(1);
+  });
 });

@@ -214,9 +214,19 @@ export async function runCodeReview(
       `Reviewing batch ${index + 1}/${batches.length} with ${stripTerminalControlChars(options.provider.name)} (${stripTerminalControlChars(model)})...`
     );
 
-    const result = await reviewSingleBatch(batch, model, options);
-    allFindings.push(result.findings);
-    warnings.push(...result.warnings);
+    try {
+      const result = await reviewSingleBatch(batch, model, options);
+      allFindings.push(result.findings);
+      warnings.push(...result.warnings);
+    } catch (err) {
+      if (batches.length > 1 && err instanceof FindingValidationError) {
+        warnings.push(
+          `Batch ${index + 1}/${batches.length} (${batch.validFiles.join(", ")}) skipped: ${err.message}`
+        );
+        continue;
+      }
+      throw err;
+    }
   }
 
   return {

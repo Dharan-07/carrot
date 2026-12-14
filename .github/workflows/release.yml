@@ -34,10 +34,11 @@ jobs:
       - name: Run test suite
         run: npm test
 
+      - name: Update npm for OIDC Trusted Publishing
+        run: npm install -g npm@latest
+
       - name: Publish package to npm
         run: npm publish --provenance
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Create GitHub Release
         run: |

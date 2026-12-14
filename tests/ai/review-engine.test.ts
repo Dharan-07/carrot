@@ -223,4 +223,42 @@ describe("runCodeReview", () => {
     expect(report.batchesProcessed).toBe(2);
     expect(provider.complete).toHaveBeenCalledTimes(2);
   });
+
+  it("skips a malformed batch with a warning instead of aborting multi-batch reviews", async () => {
+    const provider = createMockProvider([
+      JSON.stringify({
+        findings: [
+          {
+            severity: "high",
+            category: "bug",
+            file: "a.ts",
+            line: 1,
+            title: "First batch bug",
+            evidence: "x",
+            description: "First batch description text.",
+            suggestion: "Fix the first batch bug."
+          }
+        ]
+      }),
+      JSON.stringify({ unexpected: "format" }),
+      JSON.stringify({ unexpected: "still-bad" })
+    ]);
+    const files = [
+      { path: "a.ts", content: "x".repeat(7000) },
+      { path: "b.ts", content: "y".repeat(7000) }
+    ];
+
+    const report = await runCodeReview(
+      {
+        mode: "all",
+        repositoryPath: "/repo",
+        scan: { rootPath: "/repo", files }
+      },
+      { provider, maxContextTokens: 8192, maxRetries: 1 }
+    );
+
+    expect(report.findings).toHaveLength(1);
+    expect(report.findings[0].file).toBe("a.ts");
+    expect(report.warnings.some((w) => w.includes("Batch 2/2 (b.ts) skipped"))).toBe(true);
+  });
 });
