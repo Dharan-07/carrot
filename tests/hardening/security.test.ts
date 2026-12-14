@@ -5,12 +5,15 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { fetchWithTimeout, validateHttpBaseUrl } from "../../src/ai/http-utils.js";
 import { OllamaClient } from "../../src/ai/ollama-client.js";
 import { OpenAICompatibleClient } from "../../src/ai/openai-compatible-client.js";
+import { buildDiffReviewBatches } from "../../src/ai/prompts/review-prompt.js";
 import { createCliProgram, parsePositiveIntOption } from "../../src/cli/index.js";
 import { promptProviderSelection } from "../../src/cli/interactive-prompt.js";
 import {
   loadProjectConfig,
   resolveEffectiveConfig
 } from "../../src/config/carrot-config.js";
+import { analyzeSourceAst } from "../../src/intelligence/ast-analyzer.js";
+import { EmbeddingRetriever } from "../../src/intelligence/embedding-retriever.js";
 import { formatTerminalReport } from "../../src/output/terminal-reporter.js";
 import { scanRepository } from "../../src/repository/repository-scanner.js";
 import { buildDockerRunArgs, runTestsInDocker } from "../../src/testing/test-runner.js";
@@ -313,5 +316,49 @@ describe("Phase 8 security & adversarial hardening", () => {
       "   "
     ]);
     expect(errors[0]).toContain("API key cannot be empty");
+  });
+
+  it("filters lockfiles and ignorePaths from diffs, guards deep AST template recursion, and validates embedding URLs", () => {
+    const diff = [
+      "diff --git a/package-lock.json b/package-lock.json",
+      "+++ b/package-lock.json",
+      "+{}",
+      "diff --git a/vendor/lib.ts b/vendor/lib.ts",
+      "+++ b/vendor/lib.ts",
+      "+export const v = 1;",
+      "diff --git a/src/real.ts b/src/real.ts",
+      "+++ b/src/real.ts",
+      "+export const x = 1;"
+    ].join("\n");
+
+    const batches = buildDiffReviewBatches(
+      {
+        stagedDiff: diff,
+        unstagedDiff: "",
+        untrackedFiles: [
+          { path: "vendor/skip.ts", content: "export const a = 1;" },
+          { path: "types/env.d.ts", content: "declare const X: string;" }
+        ]
+      },
+      8192,
+      2048,
+      ["vendor"]
+    );
+    expect(batches).toHaveLength(1);
+    expect(batches[0].validFiles).toEqual(["src/real.ts"]);
+    expect(batches[0].userPrompt).not.toContain("package-lock.json");
+    expect(batches[0].userPrompt).not.toContain("vendor/lib.ts");
+
+    const deepTemplate =
+      "export function nested() { return " +
+      "`${".repeat(150) +
+      "'ok'" +
+      "}`".repeat(150) +
+      "; }";
+    expect(() => analyzeSourceAst("src/deep.ts", deepTemplate)).not.toThrow();
+
+    expect(() => new EmbeddingRetriever({ baseUrl: "file:///tmp" })).toThrow(
+      'Unsupported protocol "file:"'
+    );
   });
 });

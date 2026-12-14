@@ -114,7 +114,9 @@ function tokenizeSource(source: string): Token[] {
   let line = 1;
   const len = source.length;
 
-  const readTemplateExpression = (): void => {
+  const MAX_TEMPLATE_DEPTH = 64;
+
+  const readTemplateExpression = (depth = 0): void => {
     let exprDepth = 1;
     while (i < len && exprDepth > 0) {
       const c = source[i];
@@ -142,7 +144,7 @@ function tokenizeSource(source: string): Token[] {
         continue;
       }
       if (c === '"' || c === "'" || c === "`") {
-        readQuoted(c);
+        readQuoted(c, depth);
         continue;
       }
       if (c === "{") {
@@ -154,7 +156,7 @@ function tokenizeSource(source: string): Token[] {
     }
   };
 
-  const readQuoted = (quote: string): string => {
+  const readQuoted = (quote: string, depth = 0): string => {
     i++; // skip opening quote
     let out = "";
     while (i < len) {
@@ -163,9 +165,14 @@ function tokenizeSource(source: string): Token[] {
         i += 2;
         continue;
       }
-      if (quote === "`" && ch === "$" && source[i + 1] === "{") {
+      if (
+        quote === "`" &&
+        ch === "$" &&
+        source[i + 1] === "{" &&
+        depth < MAX_TEMPLATE_DEPTH
+      ) {
         i += 2;
-        readTemplateExpression();
+        readTemplateExpression(depth + 1);
         continue;
       }
       if (ch === "\n") {

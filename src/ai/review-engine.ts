@@ -37,6 +37,7 @@ export interface ReviewEngineOptions {
   temperature?: number;
   timeoutMs?: number;
   contextPrompt?: string;
+  ignorePaths?: string[];
   onProgress?: (message: string) => void;
 }
 
@@ -169,7 +170,12 @@ export async function runCodeReview(
 
   const batches =
     input.mode === "diff"
-      ? buildDiffReviewBatches(input.changes, batchContextTokens, PROMPT_RESERVE_TOKENS)
+      ? buildDiffReviewBatches(
+          input.changes,
+          batchContextTokens,
+          PROMPT_RESERVE_TOKENS,
+          options.ignorePaths
+        )
       : buildFileReviewBatches(input.scan.files, batchContextTokens, PROMPT_RESERVE_TOKENS);
 
   const reviewedFiles = Array.from(

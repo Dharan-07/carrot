@@ -1,4 +1,4 @@
-import { fetchWithTimeout } from "../ai/http-utils.js";
+import { fetchWithTimeout, validateHttpBaseUrl } from "../ai/http-utils.js";
 import { LLMProviderError } from "../ai/llm-provider.js";
 import { DEFAULT_OLLAMA_BASE_URL } from "../ai/ollama-client.js";
 import type { CodeChunk } from "./chunker.js";
@@ -91,7 +91,10 @@ export class EmbeddingRetriever {
   private readonly customEmbedFn?: (texts: string[]) => Promise<number[][]>;
 
   constructor(config: EmbeddingRetrieverConfig = {}) {
-    this.baseUrl = (config.baseUrl ?? DEFAULT_OLLAMA_BASE_URL).replace(/\/+$/, "");
+    this.baseUrl = validateHttpBaseUrl(
+      config.baseUrl ?? DEFAULT_OLLAMA_BASE_URL,
+      "Ollama"
+    );
     this.model = config.model ?? DEFAULT_EMBEDDING_MODEL;
     this.timeoutMs = config.timeoutMs ?? DEFAULT_EMBEDDING_TIMEOUT_MS;
     this.batchSize = config.batchSize ?? 16;

@@ -216,6 +216,7 @@ export async function orchestrateReview(
     maxContextTokens: options.maxContextTokens,
     timeoutMs: options.timeoutMs,
     contextPrompt,
+    ...(options.ignorePaths?.length ? { ignorePaths: options.ignorePaths } : {}),
     onProgress: options.onProgress
   });
 

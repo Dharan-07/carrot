@@ -41,15 +41,23 @@ export interface SafeReadOptions {
 const IGNORED_SUFFIXES = [".min.js", ".min.mjs", ".min.cjs", ".bundle.js", ".d.ts"];
 
 /**
+ * Checks whether `filePath` is a generated lockfile, minified bundle, or `.d.ts` declaration
+ * that should be excluded from repository scans and Git diffs.
+ */
+export function isIgnoredArtifactPath(filePath: string): boolean {
+  const name = basename(filePath).toLowerCase();
+  if (IGNORED_FILENAMES.has(name)) {
+    return true;
+  }
+  return IGNORED_SUFFIXES.some((suffix) => name.endsWith(suffix));
+}
+
+/**
  * Checks whether the file extension is in the supported source-file allowlist
  * and the filename is not a generated lockfile or minified/declaration artifact.
  */
 export function isAllowedFile(filePath: string): boolean {
-  const name = basename(filePath).toLowerCase();
-  if (IGNORED_FILENAMES.has(name)) {
-    return false;
-  }
-  if (IGNORED_SUFFIXES.some((suffix) => name.endsWith(suffix))) {
+  if (isIgnoredArtifactPath(filePath)) {
     return false;
   }
   return ALLOWED_EXTENSIONS.has(extname(filePath).toLowerCase());

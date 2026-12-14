@@ -459,21 +459,34 @@ export async function regenerateImprovedTest(
     options.targetFile.path
   );
 
+  const budgetCtx = options.maxContextTokens ?? 4096;
+  const fittedSource = fitTextToContext(
+    options.targetFile.content,
+    budgetCtx,
+    2048
+  ).text;
+  const trimmedDiagnosis = options.diagnosis.slice(0, 1500);
+  const trimmedFailingCode = fitTextToContext(
+    options.failingTestCode,
+    budgetCtx,
+    2560
+  ).text;
+
   const userPrompt = [
     `Target file: ${gaps.targetFile}`,
     `Import specifier from ${outputTestPath}: ${importPath}`,
     "",
     "Previous test failed with diagnosis:",
-    options.diagnosis,
+    trimmedDiagnosis,
     "",
     "Failing test code:",
     "```ts",
-    options.failingTestCode,
+    trimmedFailingCode,
     "```",
     "",
     "Target source code:",
     "```ts",
-    options.targetFile.content,
+    fittedSource,
     "```",
     "",
     "Fix the test code so all assertions accurately match the implementation."

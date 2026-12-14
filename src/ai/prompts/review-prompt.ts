@@ -1,5 +1,12 @@
 import type { CollectedGitChanges } from "../../git/change-collector.js";
-import type { SourceFile } from "../../utils/safe-file-reader.js";
+import {
+  compileGitignorePatterns,
+  isGitignored
+} from "../../repository/repository-scanner.js";
+import {
+  isIgnoredArtifactPath,
+  type SourceFile
+} from "../../utils/safe-file-reader.js";
 import {
   estimateTokenCount,
   fitTextToContext,
@@ -104,9 +111,17 @@ interface DiffChunkSection {
   validFiles: string[];
 }
 
+function isExcludedDiffFile(filePath: string, ignoreMatchers: RegExp[]): boolean {
+  if (isIgnoredArtifactPath(filePath)) {
+    return true;
+  }
+  return ignoreMatchers.length > 0 && isGitignored(filePath, ignoreMatchers);
+}
+
 function splitUnifiedDiffSections(
   diffText: string,
-  sectionLabel: string
+  sectionLabel: string,
+  ignoreMatchers: RegExp[] = []
 ): DiffChunkSection[] {
   if (!diffText.trim()) {
     return [];
@@ -127,20 +142,36 @@ function splitUnifiedDiffSections(
     ) {
       return [];
     }
+    const extracted = extractFilesFromDiff(diffText);
+    const kept = extracted.filter((f) => !isExcludedDiffFile(f, ignoreMatchers));
+    if (extracted.length > 0 && kept.length === 0) {
+      return [];
+    }
     return [
       {
         label: sectionLabel,
         text: `=== ${sectionLabel} ===\n${diffText.trim()}\n`,
-        validFiles: extractFilesFromDiff(diffText)
+        validFiles: kept
       }
     ];
   }
 
-  return rawParts.map((part, idx) => ({
-    label: idx === 0 ? `=== ${sectionLabel} ===\n` : "",
-    text: (idx === 0 ? `=== ${sectionLabel} ===\n` : "") + part.trim() + "\n",
-    validFiles: extractFilesFromDiff(part)
-  }));
+  const sections: DiffChunkSection[] = [];
+  for (const part of rawParts) {
+    const extracted = extractFilesFromDiff(part);
+    const kept = extracted.filter((f) => !isExcludedDiffFile(f, ignoreMatchers));
+    if (extracted.length > 0 && kept.length === 0) {
+      continue;
+    }
+    const prefix = sections.length === 0 ? `=== ${sectionLabel} ===\n` : "";
+    sections.push({
+      label: prefix,
+      text: prefix + part.trim() + "\n",
+      validFiles: kept
+    });
+  }
+
+  return sections;
 }
 
 function formatSourceFileSection(file: SourceFile): string {
@@ -217,44 +248,39 @@ export function buildFileReviewBatches(
 export function buildDiffReviewBatches(
   changes: CollectedGitChanges,
   maxContextTokens = 8192,
-  reserveTokens = 2048
+  reserveTokens = 2048,
+  ignorePaths: string[] = []
 ): ReviewBatch[] {
-  const sections: string[] = [];
+  const ignoreMatchers =
+    ignorePaths.length > 0
+      ? compileGitignorePatterns(ignorePaths.join("\n"))
+      : [];
+
+  const diffSections = [
+    ...splitUnifiedDiffSections(changes.stagedDiff, "STAGED GIT DIFF", ignoreMatchers),
+    ...splitUnifiedDiffSections(changes.unstagedDiff, "UNSTAGED GIT DIFF", ignoreMatchers)
+  ];
+
+  const filteredUntracked = changes.untrackedFiles.filter(
+    (file) => !isExcludedDiffFile(file.path, ignoreMatchers)
+  );
+
+  if (diffSections.length === 0 && filteredUntracked.length === 0) {
+    return [];
+  }
+
   const validFiles = new Set<string>();
-
-  if (changes.stagedDiff.trim()) {
-    sections.push(`=== STAGED GIT DIFF ===\n${changes.stagedDiff.trim()}\n`);
-    for (const f of extractFilesFromDiff(changes.stagedDiff)) {
+  for (const sec of diffSections) {
+    for (const f of sec.validFiles) {
       validFiles.add(f);
     }
   }
-
-  if (changes.unstagedDiff.trim()) {
-    sections.push(`=== UNSTAGED GIT DIFF ===\n${changes.unstagedDiff.trim()}\n`);
-    for (const f of extractFilesFromDiff(changes.unstagedDiff)) {
-      validFiles.add(f);
-    }
-  }
-
-  for (const file of changes.untrackedFiles) {
+  for (const file of filteredUntracked) {
     validFiles.add(file.path);
   }
 
-  if (sections.length === 0 && changes.untrackedFiles.length === 0) {
-    return [];
-  }
-
-  const diffSections = [
-    ...splitUnifiedDiffSections(changes.stagedDiff, "STAGED GIT DIFF"),
-    ...splitUnifiedDiffSections(changes.unstagedDiff, "UNSTAGED GIT DIFF")
-  ];
-
-  if (diffSections.length === 0 && changes.untrackedFiles.length === 0) {
-    return [];
-  }
-
   const combinedDiff = diffSections.map((s) => s.text).join("\n");
-  const untrackedSections = changes.untrackedFiles.map(formatSourceFileSection);
+  const untrackedSections = filteredUntracked.map(formatSourceFileSection);
   const fullDiffPrompt =
     "Review the following Git changes and untracked files:\n\n" +
     [combinedDiff, ...untrackedSections].filter(Boolean).join("\n");

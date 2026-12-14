@@ -16,6 +16,7 @@
     "node": ">=20.0.0"
   },
   "scripts": {
+    "prebuild": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
     "build": "tsc",
     "carrot": "tsx src/cli/index.ts",
     "test": "vitest run",

@@ -38,7 +38,7 @@ function hasIgnoredSegment(relativePath: string): boolean {
   return segments.some((segment) => IGNORED_DIRECTORIES.has(segment));
 }
 
-function compileGitignorePatterns(content: string): RegExp[] {
+export function compileGitignorePatterns(content: string): RegExp[] {
   const patterns: RegExp[] = [];
 
   for (const rawLine of content.split(/\r?\n/)) {
@@ -79,7 +79,7 @@ async function loadGitignoreMatchers(rootPath: string): Promise<RegExp[]> {
   }
 }
 
-function isGitignored(relativePath: string, matchers: RegExp[]): boolean {
+export function isGitignored(relativePath: string, matchers: RegExp[]): boolean {
   const posixPath = normalizeToPosix(relativePath);
   return matchers.some((pattern) => pattern.test(posixPath));
 }
