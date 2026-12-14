@@ -26,6 +26,23 @@ const LEVEL_PRIORITY: Record<LogLevel, number> = {
 const SECRET_PATTERN =
   /\b(AIza[0-9A-Za-z_-]{10,}|AQ\.[0-9A-Za-z_.-]{8,}|sk-[A-Za-z0-9_-]{10,}|gsk_[A-Za-z0-9_-]{10,})\b/g;
 
+const ANSI_ESCAPE_PATTERN =
+  /\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-9;?]*[ -/]*[@-~]|[@-Z\\-_])/g;
+
+/**
+ * Strips ANSI/OSC terminal escape sequences and dangerous control characters
+ * to prevent terminal escape injection (CWE-150) when displaying untrusted repo/API strings.
+ */
+export function stripTerminalControlChars(
+  input: string,
+  preserveNewlines = false
+): string {
+  const withoutAnsi = input.replace(ANSI_ESCAPE_PATTERN, "");
+  return preserveNewlines
+    ? withoutAnsi.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\r]/g, "")
+    : withoutAnsi.replace(/[\x00-\x1f\x7f]/g, " ").trim();
+}
+
 /**
  * Redacts common API key prefixes before writing diagnostic output.
  */

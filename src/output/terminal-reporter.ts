@@ -1,4 +1,5 @@
 import type { CodeReviewReport } from "../ai/review-engine.js";
+import { stripTerminalControlChars } from "../utils/logger.js";
 import { SEVERITY_ORDER, type FindingSeverity } from "../validation/finding-schema.js";
 
 function countBySeverity(report: CodeReviewReport): Record<FindingSeverity, number> {
@@ -26,8 +27,10 @@ export function formatTerminalReport(report: CodeReviewReport): string {
   lines.push("========================================");
   lines.push(`Carrot Code Review (${report.mode.toUpperCase()})`);
   lines.push("========================================");
-  lines.push(`Repository : ${report.repositoryPath}`);
-  lines.push(`Provider   : ${report.provider} (${report.model})`);
+  lines.push(`Repository : ${stripTerminalControlChars(report.repositoryPath)}`);
+  lines.push(
+    `Provider   : ${stripTerminalControlChars(report.provider)} (${stripTerminalControlChars(report.model)})`
+  );
   lines.push(`Files      : ${report.reviewedFiles.length}`);
   lines.push(`Findings   : ${report.findings.length}`);
   lines.push(`Duration   : ${(report.durationMs / 1000).toFixed(2)}s`);
@@ -48,11 +51,11 @@ export function formatTerminalReport(report: CodeReviewReport): string {
     for (let i = 0; i < report.findings.length; i++) {
       const f = report.findings[i];
       lines.push(
-        `${i + 1}. [${f.severity.toUpperCase()}] (${f.category}) ${f.file}:${f.line} - ${f.title}`
+        `${i + 1}. [${f.severity.toUpperCase()}] (${f.category}) ${stripTerminalControlChars(f.file)}:${f.line} - ${stripTerminalControlChars(f.title)}`
       );
-      lines.push(`   Evidence   : ${f.evidence}`);
-      lines.push(`   Issue      : ${f.description}`);
-      lines.push(`   Suggestion : ${f.suggestion}`);
+      lines.push(`   Evidence   : ${stripTerminalControlChars(f.evidence, true)}`);
+      lines.push(`   Issue      : ${stripTerminalControlChars(f.description, true)}`);
+      lines.push(`   Suggestion : ${stripTerminalControlChars(f.suggestion, true)}`);
       if (i < report.findings.length - 1) {
         lines.push("");
       }
@@ -63,7 +66,7 @@ export function formatTerminalReport(report: CodeReviewReport): string {
     lines.push("");
     lines.push(`Warnings (${report.warnings.length}):`);
     for (const warning of report.warnings) {
-      lines.push(`- ${warning}`);
+      lines.push(`- ${stripTerminalControlChars(warning)}`);
     }
   }
 

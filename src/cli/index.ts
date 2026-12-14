@@ -435,6 +435,7 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
           runAiReview: !options.collectOnly,
           includeContext: Boolean(options.context ?? savedConfig.context),
           useEmbeddings: Boolean(options.embeddings ?? savedConfig.embeddings),
+          ignorePaths: savedConfig.ignorePaths,
           provider,
           model,
           apiKey,
@@ -549,6 +550,11 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
         let existingTestFiles: Array<{ path: string; content: string }> = [];
         let targetFiles: Array<{ path: string; content: string }> = [];
 
+        const projectConfigForScan = await loadProjectConfig(basePath);
+        const scanOptions = projectConfigForScan.ignorePaths?.length
+          ? { ignorePaths: projectConfigForScan.ignorePaths }
+          : undefined;
+
         if (targetMode === "file") {
           const targetAbs = resolve(basePath, options.file!);
           if (deps.readSourceFile) {
@@ -570,11 +576,15 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
             }
             targetFiles = [safeTarget];
 
-            const scan = await scanRepo(repoRoot);
+            const scan = scanOptions
+              ? await scanRepo(repoRoot, scanOptions)
+              : await scanRepo(repoRoot);
             existingTestFiles = scan.files.filter((f) => isTestFilePath(f.path));
           }
         } else {
-          const scan = await scanRepo(basePath);
+          const scan = scanOptions
+            ? await scanRepo(basePath, scanOptions)
+            : await scanRepo(basePath);
           repoRoot = scan.rootPath;
           existingTestFiles = scan.files.filter((f) => isTestFilePath(f.path));
 
@@ -889,7 +899,11 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
           updates.defaultProvider = resolveProviderOption(options.provider);
         }
         if (options.apiKey !== undefined) {
-          updates.apiKey = options.apiKey.trim();
+          const trimmedKey = options.apiKey.trim();
+          if (!trimmedKey || /[\r\n\0]/.test(trimmedKey)) {
+            throw new Error("API key cannot be empty or contain control characters.");
+          }
+          updates.apiKey = trimmedKey;
           const detected = detectApiPresetFromKey(updates.apiKey);
           if (detected && options.apiBaseUrl === undefined) {
             updates.apiBaseUrl = detected.baseUrl;

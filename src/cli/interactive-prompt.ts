@@ -1,9 +1,11 @@
 import { emitKeypressEvents, type Key } from "node:readline";
 import { createInterface } from "node:readline/promises";
+import { validateHttpBaseUrl } from "../ai/http-utils.js";
 import { OllamaClient } from "../ai/ollama-client.js";
 import { OpenAICompatibleClient } from "../ai/openai-compatible-client.js";
 import type { ProviderMode } from "../ai/provider-factory.js";
 import { saveCarrotConfig, type CarrotConfig } from "../config/carrot-config.js";
+import { stripTerminalControlChars } from "../utils/logger.js";
 
 export interface PromptSelectionInput {
   model?: string;
@@ -137,7 +139,8 @@ function findPresetByBaseUrl(baseUrl: string): DetectedApiPreset | undefined {
 }
 
 function normalizeModelId(id: string): string {
-  return id.startsWith("models/") ? id.slice("models/".length) : id;
+  const clean = stripTerminalControlChars(id);
+  return clean.startsWith("models/") ? clean.slice("models/".length) : clean;
 }
 
 const NON_TEXT_CHAT_MODEL_PATTERN =
@@ -204,9 +207,10 @@ export async function selectMenuOption(
       output.write(`\x1b[${choices.length}A`);
     }
     for (let i = 0; i < choices.length; i++) {
+      const safeChoice = stripTerminalControlChars(choices[i]);
       const marker = i === selectedIndex ? "\x1b[36m❯\x1b[0m" : " ";
       const label =
-        i === selectedIndex ? `\x1b[1m${choices[i]}\x1b[0m` : choices[i];
+        i === selectedIndex ? `\x1b[1m${safeChoice}\x1b[0m` : safeChoice;
       output.write(`\r\x1b[2K  ${marker} ${label}\n`);
     }
   };
@@ -348,7 +352,7 @@ export async function promptProviderSelection(
           if (!customUrl) {
             throw new Error("API Base URL is required for custom URL.");
           }
-          apiBaseUrl = customUrl;
+          apiBaseUrl = validateHttpBaseUrl(customUrl, "API");
         }
       }
     } else if (!selectedPreset) {

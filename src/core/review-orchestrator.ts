@@ -21,7 +21,8 @@ import {
 } from "../git/change-collector.js";
 import {
   scanRepository,
-  type RepositoryScanResult
+  type RepositoryScanResult,
+  type ScanRepositoryOptions
 } from "../repository/repository-scanner.js";
 
 export type ReviewMode = "diff" | "all";
@@ -38,12 +39,16 @@ export interface ReviewOptions {
   apiBaseUrl?: string;
   maxContextTokens?: number;
   timeoutMs?: number;
+  ignorePaths?: string[];
   onProgress?: (message: string) => void;
 }
 
 export interface ReviewDependencies {
   collectChanges?: (repositoryPath: string) => Promise<CollectedGitChanges>;
-  scanRepo?: (targetPath: string) => Promise<RepositoryScanResult>;
+  scanRepo?: (
+    targetPath: string,
+    options?: ScanRepositoryOptions
+  ) => Promise<RepositoryScanResult>;
   resolveProvider?: (options?: ProviderFactoryOptions) => Promise<LLMProvider>;
   runReview?: (
     input: ReviewEngineInput,
@@ -118,7 +123,11 @@ export async function orchestrateReview(
     };
   } else {
     options.onProgress?.("Scanning repository source files...");
-    const scan = await scanRepo(options.repositoryPath);
+    const scan = options.ignorePaths?.length
+      ? await scanRepo(options.repositoryPath, {
+          ignorePaths: options.ignorePaths
+        })
+      : await scanRepo(options.repositoryPath);
 
     baseResult = {
       mode: "all",
@@ -163,7 +172,12 @@ export async function orchestrateReview(
     const repoFiles =
       baseResult.mode === "all"
         ? baseResult.scan.files
-        : (await scanRepo(options.repositoryPath)).files;
+        : (options.ignorePaths?.length
+            ? await scanRepo(options.repositoryPath, {
+                ignorePaths: options.ignorePaths
+              })
+            : await scanRepo(options.repositoryPath)
+          ).files;
 
     const targetFiles =
       baseResult.mode === "all"

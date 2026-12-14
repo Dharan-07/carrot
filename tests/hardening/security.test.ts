@@ -6,12 +6,19 @@ import { fetchWithTimeout, validateHttpBaseUrl } from "../../src/ai/http-utils.j
 import { OllamaClient } from "../../src/ai/ollama-client.js";
 import { OpenAICompatibleClient } from "../../src/ai/openai-compatible-client.js";
 import { createCliProgram, parsePositiveIntOption } from "../../src/cli/index.js";
+import { promptProviderSelection } from "../../src/cli/interactive-prompt.js";
 import {
   loadProjectConfig,
   resolveEffectiveConfig
 } from "../../src/config/carrot-config.js";
+import { formatTerminalReport } from "../../src/output/terminal-reporter.js";
+import { scanRepository } from "../../src/repository/repository-scanner.js";
 import { buildDockerRunArgs, runTestsInDocker } from "../../src/testing/test-runner.js";
-import { createLogger, maskSensitiveText } from "../../src/utils/logger.js";
+import {
+  createLogger,
+  maskSensitiveText,
+  stripTerminalControlChars
+} from "../../src/utils/logger.js";
 import {
   MAX_FILE_SIZE,
   isInsideDirectory,
@@ -230,5 +237,81 @@ describe("Phase 8 security & adversarial hardening", () => {
       "-f",
       expect.stringMatching(/^carrot-run-[a-f0-9-]+$/)
     ]);
+  });
+
+  it("strips ANSI/OSC terminal escape sequences from terminal reports and model output", () => {
+    expect(
+      stripTerminalControlChars("evil\x1b[2J\x1b]0;pwned\x07title")
+    ).toBe("eviltitle");
+
+    const rendered = formatTerminalReport({
+      mode: "diff",
+      repositoryPath: "/repo/\x1b[31mfake",
+      provider: "api",
+      model: "gpt-\x1b]0;title\x074o",
+      reviewedFiles: ["src/a.ts"],
+      findings: [
+        {
+          severity: "high",
+          category: "security",
+          file: "src/\x1b[2Ja.ts",
+          line: 1,
+          title: "Spoofed\x1b[1mTitle",
+          evidence: "const x = '\x1b[31mred';",
+          description: "Desc\r\x1b[2Koverwrite",
+          suggestion: "Fix\x07now"
+        }
+      ],
+      warnings: ["Warn\x1b[2Jhere"],
+      durationMs: 100
+    });
+
+    expect(rendered).not.toContain("\x1b");
+    expect(rendered).not.toContain("\x07");
+    expect(rendered).toContain("SpoofedTitle");
+  });
+
+  it("enforces ignorePaths from config inside scanRepository and rejects empty/bad config keys and custom URLs", async () => {
+    const repo = makeTempDir("carrot-sec-ignore-");
+    mkdirSync(join(repo, "src"), { recursive: true });
+    mkdirSync(join(repo, "vendor"), { recursive: true });
+    writeFileSync(join(repo, "src", "app.ts"), "export const ok = 1;");
+    writeFileSync(join(repo, "vendor", "lib.ts"), "export const v = 1;");
+    writeFileSync(join(repo, "src", "foo.generated.ts"), "export const g = 1;");
+
+    const scanned = await scanRepository(repo, {
+      ignorePaths: ["vendor", "*.generated.ts"]
+    });
+    expect(scanned.files.map((f) => f.path)).toEqual(["src/app.ts"]);
+
+    await expect(
+      promptProviderSelection(
+        { env: {} },
+        {
+          select: vi.fn().mockResolvedValueOnce(0).mockResolvedValueOnce(4),
+          ask: vi
+            .fn()
+            .mockResolvedValueOnce("custom-token-abc")
+            .mockResolvedValueOnce("file:///etc/passwd"),
+          log: vi.fn()
+        }
+      )
+    ).rejects.toThrow('Unsupported protocol "file:"');
+
+    const errors: string[] = [];
+    const program = createCliProgram({
+      error: (m) => errors.push(m),
+      log: vi.fn(),
+      setExitCode: vi.fn()
+    });
+    await program.parseAsync([
+      "node",
+      "carrot",
+      "config",
+      "set",
+      "--api-key",
+      "   "
+    ]);
+    expect(errors[0]).toContain("API key cannot be empty");
   });
 });

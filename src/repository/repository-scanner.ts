@@ -19,6 +19,7 @@ export interface RepositoryScanResult {
 
 export interface ScanRepositoryOptions {
   maxFileSizeBytes?: number;
+  ignorePaths?: string[];
 }
 
 const IGNORED_DIRECTORIES = new Set([
@@ -41,8 +42,8 @@ function compileGitignorePatterns(content: string): RegExp[] {
   const patterns: RegExp[] = [];
 
   for (const rawLine of content.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith("#") || line.startsWith("!")) {
+    const line = rawLine.replace(/\0/g, "").trim();
+    if (!line || line.length > 512 || line.startsWith("#") || line.startsWith("!")) {
       continue;
     }
 
@@ -164,11 +165,20 @@ export async function discoverRepositoryRoot(targetPath: string): Promise<string
  * Discovers eligible candidate file paths without loading their contents into memory.
  */
 export async function discoverRepositoryPaths(
-  targetPath: string
+  targetPath: string,
+  ignorePaths: string[] = []
 ): Promise<{ rootPath: string; paths: string[] }> {
   const rootPath = await discoverRepositoryRoot(targetPath);
+  const customMatchers =
+    ignorePaths.length > 0
+      ? compileGitignorePatterns(ignorePaths.join("\n"))
+      : [];
   const candidatePaths = (await listCandidateFiles(rootPath))
-    .filter((filePath) => isAllowedFile(filePath))
+    .filter(
+      (filePath) =>
+        isAllowedFile(filePath) &&
+        (customMatchers.length === 0 || !isGitignored(filePath, customMatchers))
+    )
     .sort((a, b) => a.localeCompare(b));
 
   return { rootPath, paths: candidatePaths };
@@ -181,7 +191,10 @@ export async function scanRepository(
   targetPath: string,
   options: ScanRepositoryOptions = {}
 ): Promise<RepositoryScanResult> {
-  const { rootPath, paths } = await discoverRepositoryPaths(targetPath);
+  const { rootPath, paths } = await discoverRepositoryPaths(
+    targetPath,
+    options.ignorePaths
+  );
 
   const files: ScannedFile[] = [];
 
