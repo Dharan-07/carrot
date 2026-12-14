@@ -1,7 +1,7 @@
 {
   "type": "module",
   "name": "@dharanisha/carrot",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Local-first AI code reviewer and autonomous Docker-isolated test engineer CLI",
   "main": "dist/cli/index.js",
   "bin": {
