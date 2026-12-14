@@ -156,7 +156,7 @@
 - [x] Benchmark review quality (offline grounded/dedup/hallucination benchmark).
 - [x] Write documentation (`README.md`, `LICENSE`).
 - [ ] Package and publish CLI to npm:
-  - [ ] Choose unique/scoped npm package name (e.g. `@<handle>/carrot` with `publishConfig.access: "public"`, keeping `"bin": { "carrot": "./dist/cli/index.js" }`).
+  - [x] Choose unique/scoped npm package name (`@dharanisha/carrot` with `publishConfig.access: "public"`, keeping `"bin": { "carrot": "./dist/cli/index.js" }`).
   - [x] Add `"files": ["dist", "README.md", "LICENSE"]` whitelist in `package.json` so source/tests/scratch files are excluded.
   - [x] Add `"engines": { "node": ">=22.12.0" }` and `"prepublishOnly": "npm run build && npm test"`.
   - [x] Fill package metadata (`description`, `keywords`, `license`, `publishConfig`).

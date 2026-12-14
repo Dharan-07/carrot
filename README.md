@@ -13,6 +13,14 @@ Carrot combines deterministic repository analysis, Git diff/file collection, loc
 
 ## Installation
 
+Install globally from npm:
+
+```bash
+npm install -g @dharanisha/carrot
+```
+
+Or build locally from source:
+
 ```bash
 npm install
 npm run build
