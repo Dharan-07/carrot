@@ -27,6 +27,7 @@ import {
   createLogger,
   maskSensitiveText,
   resolveLogLevel,
+  stripTerminalControlChars,
   type Logger
 } from "../utils/logger.js";
 import {
@@ -383,6 +384,7 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
       model,
       apiKey,
       apiBaseUrl,
+      ollamaBaseUrl: env.OLLAMA_BASE_URL ?? savedConfig.ollamaBaseUrl,
       maxContextTokens,
       timeoutMs,
       savedConfig
@@ -414,12 +416,16 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
       try {
         const mode = resolveReviewMode(options);
         const format = resolveOutputFormat(options.format);
-        const repositoryPath = resolve(options.path ?? process.cwd());
+        const basePath = resolve(options.path ?? process.cwd());
+        const repositoryPath = await discoverRepositoryRoot(basePath).catch(
+          () => basePath
+        );
         const {
           provider,
           model,
           apiKey,
           apiBaseUrl,
+          ollamaBaseUrl,
           maxContextTokens,
           timeoutMs,
           savedConfig
@@ -440,10 +446,13 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
           model,
           apiKey,
           apiBaseUrl,
+          ollamaBaseUrl,
           maxContextTokens,
           timeoutMs,
           onProgress:
-            format === "json" ? undefined : (message) => log(message)
+            format === "json"
+              ? undefined
+              : (message) => log(stripTerminalControlChars(maskSensitiveText(message)))
         });
         cliLogger.info("review.complete", {
           mode,
@@ -489,7 +498,7 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
         );
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        error(`Error: ${maskSensitiveText(message)}`);
+        error(`Error: ${stripTerminalControlChars(maskSensitiveText(message))}`);
         setExitCode(1);
       }
     });
@@ -546,11 +555,13 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
         }
 
         const basePath = resolve(options.path ?? process.cwd());
-        let repoRoot = basePath;
+        let repoRoot = await discoverRepositoryRoot(basePath).catch(
+          () => basePath
+        );
         let existingTestFiles: Array<{ path: string; content: string }> = [];
         let targetFiles: Array<{ path: string; content: string }> = [];
 
-        const projectConfigForScan = await loadProjectConfig(basePath);
+        const projectConfigForScan = await loadProjectConfig(repoRoot);
         const scanOptions = projectConfigForScan.ignorePaths?.length
           ? { ignorePaths: projectConfigForScan.ignorePaths }
           : undefined;
@@ -568,11 +579,15 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
               );
             }
 
-            repoRoot = await discoverRepositoryRoot(basePath);
             const targetRel = relative(repoRoot, targetAbs).replaceAll("\\", "/");
             const safeTarget = await readSafeSourceFile(repoRoot, targetRel);
             if (!safeTarget) {
               throw new Error(`Unable to safely read target file: ${options.file}`);
+            }
+            if (detectAstLanguage(safeTarget.path) === "unsupported") {
+              throw new Error(
+                `Test generation is only supported for TypeScript and JavaScript files (got "${options.file}").`
+              );
             }
             targetFiles = [safeTarget];
 
@@ -583,8 +598,8 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
           }
         } else {
           const scan = scanOptions
-            ? await scanRepo(basePath, scanOptions)
-            : await scanRepo(basePath);
+            ? await scanRepo(repoRoot, scanOptions)
+            : await scanRepo(repoRoot);
           repoRoot = scan.rootPath;
           existingTestFiles = scan.files.filter((f) => isTestFilePath(f.path));
 
@@ -701,6 +716,7 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
           model,
           apiKey,
           apiBaseUrl,
+          ollamaBaseUrl,
           maxContextTokens,
           timeoutMs
         } = await resolveCliProviderSettings({
@@ -721,6 +737,7 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
           model,
           apiKey,
           apiBaseUrl,
+          ollamaBaseUrl,
           numCtx: maxContextTokens,
           timeoutMs
         });
@@ -776,7 +793,10 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
               runMutations: Boolean(options.mutate),
               withCoverage: Boolean(options.coverage),
               onProgress:
-                format === "json" ? undefined : (message) => log(message)
+                format === "json"
+                  ? undefined
+                  : (message) =>
+                      log(stripTerminalControlChars(maskSensitiveText(message)))
             });
 
             if (options.write || options.out) {
@@ -806,7 +826,9 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
             }
             failures.push({ file: tf.path, error: msg });
             if (format === "terminal") {
-              error(`Error on ${tf.path}: ${maskSensitiveText(msg)}`);
+              error(
+                `Error on ${stripTerminalControlChars(tf.path)}: ${stripTerminalControlChars(maskSensitiveText(msg))}`
+              );
             }
           }
         }
@@ -830,13 +852,16 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
           return;
         }
 
+        const cleanOut = (v: string, preserveNewlines = false) =>
+          stripTerminalControlChars(maskSensitiveText(v), preserveNewlines);
+
         for (const report of reports) {
           log("========================================");
           log(`Carrot Autonomous Test Engineer`);
           log("========================================");
-          log(`Target     : ${report.targetFile}`);
-          log(`Test Path  : ${report.outputTestPath}`);
-          log(`Provider   : ${report.provider} (${report.model})`);
+          log(`Target     : ${cleanOut(report.targetFile)}`);
+          log(`Test Path  : ${cleanOut(report.outputTestPath)}`);
+          log(`Provider   : ${cleanOut(report.provider)} (${cleanOut(report.model)})`);
           log(
             `Untested   : ${report.gaps.untestedSymbols.length}/${report.gaps.exportedSymbols.length} exported symbol(s)`
           );
@@ -846,7 +871,7 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
                 `(${report.runResult.passedTests}/${report.runResult.totalTests}, attempts=${report.attempts})`
             );
             if (!report.runResult.passed && report.diagnosis) {
-              log(`Diagnosis  : ${report.diagnosis.summary}`);
+              log(`Diagnosis  : ${cleanOut(report.diagnosis.summary, true)}`);
             }
             if (report.mutationResult) {
               log(
@@ -859,7 +884,7 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
           }
           if (!options.write && !options.out) {
             log("");
-            log(report.testCode);
+            log(cleanOut(report.testCode, true));
           }
         }
 
@@ -867,13 +892,13 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
           log("");
           log(`Failed files (${failures.length}):`);
           for (const f of failures) {
-            log(`- ${f.file}: ${f.error}`);
+            log(`- ${cleanOut(f.file)}: ${cleanOut(f.error)}`);
           }
           setExitCode(1);
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        error(`Error: ${maskSensitiveText(message)}`);
+        error(`Error: ${stripTerminalControlChars(maskSensitiveText(message))}`);
         setExitCode(1);
       }
     });
@@ -935,7 +960,7 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
         log(`Configuration saved to ${configPath}`);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        error(`Error: ${maskSensitiveText(message)}`);
+        error(`Error: ${stripTerminalControlChars(maskSensitiveText(message))}`);
         setExitCode(1);
       }
     });
@@ -959,7 +984,7 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
         );
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        error(`Error: ${maskSensitiveText(message)}`);
+        error(`Error: ${stripTerminalControlChars(maskSensitiveText(message))}`);
         setExitCode(1);
       }
     });
@@ -973,7 +998,7 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
         log(`Cleared configuration at ${configPath}`);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        error(`Error: ${maskSensitiveText(message)}`);
+        error(`Error: ${stripTerminalControlChars(maskSensitiveText(message))}`);
         setExitCode(1);
       }
     });

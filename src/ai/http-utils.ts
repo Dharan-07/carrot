@@ -128,8 +128,16 @@ export async function fetchWithTimeout(
         method: options.method,
         headers: options.headers,
         body: options.body,
+        redirect: "manual",
         signal: controller.signal
       });
+
+      if (response.status >= 300 && response.status < 400) {
+        throw makeError(
+          `${options.provider} refused HTTP ${response.status} redirect for security.`,
+          { statusCode: response.status }
+        );
+      }
 
       if (!response.ok) {
         const rawErrorText = await response.text().catch(() => "");

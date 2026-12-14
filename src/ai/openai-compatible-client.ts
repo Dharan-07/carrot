@@ -1,3 +1,4 @@
+import { maskSensitiveText } from "../utils/logger.js";
 import { fetchWithTimeout, readLineStream, validateHttpBaseUrl } from "./http-utils.js";
 import {
   LLMProviderError,
@@ -321,9 +322,12 @@ export class OpenAICompatibleClient implements LLMProvider {
         ? data.error
         : data.error.message ?? JSON.stringify(data.error);
 
-    throw new LLMProviderError(`${this.name} inference error: ${message}`, {
-      provider: this.name
-    });
+    throw new LLMProviderError(
+      `${this.name} inference error: ${maskSensitiveText(message)}`,
+      {
+        provider: this.name
+      }
+    );
   }
 
   private async request(

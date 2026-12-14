@@ -1,4 +1,5 @@
 import type { CodeReviewReport } from "../ai/review-engine.js";
+import { maskSensitiveText } from "../utils/logger.js";
 import type { FindingSeverity } from "../validation/finding-schema.js";
 
 export interface JsonReportPayload extends CodeReviewReport {
@@ -9,7 +10,8 @@ export interface JsonReportPayload extends CodeReviewReport {
 }
 
 /**
- * Formats a `CodeReviewReport` as structured JSON with severity summary counts.
+ * Formats a `CodeReviewReport` as structured JSON with severity summary counts
+ * and masked secret tokens.
  */
 export function formatJsonReport(
   report: CodeReviewReport,
@@ -27,10 +29,23 @@ export function formatJsonReport(
     bySeverity[finding.severity]++;
   }
 
+  const sanitizedFindings = report.findings.map((f) => ({
+    ...f,
+    title: maskSensitiveText(f.title),
+    evidence: maskSensitiveText(f.evidence),
+    description: maskSensitiveText(f.description),
+    suggestion: maskSensitiveText(f.suggestion)
+  }));
+
   const payload: JsonReportPayload = {
     ...report,
+    repositoryPath: maskSensitiveText(report.repositoryPath),
+    provider: maskSensitiveText(report.provider),
+    model: maskSensitiveText(report.model),
+    findings: sanitizedFindings,
+    warnings: report.warnings.map((w) => maskSensitiveText(w)),
     summary: {
-      totalFindings: report.findings.length,
+      totalFindings: sanitizedFindings.length,
       bySeverity
     }
   };

@@ -1,5 +1,5 @@
 import type { CodeReviewReport } from "../ai/review-engine.js";
-import { stripTerminalControlChars } from "../utils/logger.js";
+import { maskSensitiveText, stripTerminalControlChars } from "../utils/logger.js";
 import { SEVERITY_ORDER, type FindingSeverity } from "../validation/finding-schema.js";
 
 function countBySeverity(report: CodeReviewReport): Record<FindingSeverity, number> {
@@ -24,12 +24,15 @@ function countBySeverity(report: CodeReviewReport): Record<FindingSeverity, numb
 export function formatTerminalReport(report: CodeReviewReport): string {
   const lines: string[] = [];
 
+  const cleanText = (value: string, preserveNewlines = false): string =>
+    maskSensitiveText(stripTerminalControlChars(value, preserveNewlines));
+
   lines.push("========================================");
   lines.push(`Carrot Code Review (${report.mode.toUpperCase()})`);
   lines.push("========================================");
-  lines.push(`Repository : ${stripTerminalControlChars(report.repositoryPath)}`);
+  lines.push(`Repository : ${cleanText(report.repositoryPath)}`);
   lines.push(
-    `Provider   : ${stripTerminalControlChars(report.provider)} (${stripTerminalControlChars(report.model)})`
+    `Provider   : ${cleanText(report.provider)} (${cleanText(report.model)})`
   );
   lines.push(`Files      : ${report.reviewedFiles.length}`);
   lines.push(`Findings   : ${report.findings.length}`);
@@ -51,11 +54,11 @@ export function formatTerminalReport(report: CodeReviewReport): string {
     for (let i = 0; i < report.findings.length; i++) {
       const f = report.findings[i];
       lines.push(
-        `${i + 1}. [${f.severity.toUpperCase()}] (${f.category}) ${stripTerminalControlChars(f.file)}:${f.line} - ${stripTerminalControlChars(f.title)}`
+        `${i + 1}. [${f.severity.toUpperCase()}] (${f.category}) ${cleanText(f.file)}:${f.line} - ${cleanText(f.title)}`
       );
-      lines.push(`   Evidence   : ${stripTerminalControlChars(f.evidence, true)}`);
-      lines.push(`   Issue      : ${stripTerminalControlChars(f.description, true)}`);
-      lines.push(`   Suggestion : ${stripTerminalControlChars(f.suggestion, true)}`);
+      lines.push(`   Evidence   : ${cleanText(f.evidence, true)}`);
+      lines.push(`   Issue      : ${cleanText(f.description, true)}`);
+      lines.push(`   Suggestion : ${cleanText(f.suggestion, true)}`);
       if (i < report.findings.length - 1) {
         lines.push("");
       }
@@ -66,7 +69,7 @@ export function formatTerminalReport(report: CodeReviewReport): string {
     lines.push("");
     lines.push(`Warnings (${report.warnings.length}):`);
     for (const warning of report.warnings) {
-      lines.push(`- ${stripTerminalControlChars(warning)}`);
+      lines.push(`- ${cleanText(warning)}`);
     }
   }
 

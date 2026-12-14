@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,12 +9,11 @@ import { OpenAICompatibleClient } from "../../src/ai/openai-compatible-client.js
 import { buildDiffReviewBatches } from "../../src/ai/prompts/review-prompt.js";
 import { createCliProgram, parsePositiveIntOption } from "../../src/cli/index.js";
 import { promptProviderSelection } from "../../src/cli/interactive-prompt.js";
-import {
-  loadProjectConfig,
-  resolveEffectiveConfig
-} from "../../src/config/carrot-config.js";
+import { loadProjectConfig, resolveEffectiveConfig } from "../../src/config/carrot-config.js";
+import { orchestrateReview } from "../../src/core/review-orchestrator.js";
 import { analyzeSourceAst } from "../../src/intelligence/ast-analyzer.js";
 import { EmbeddingRetriever } from "../../src/intelligence/embedding-retriever.js";
+import { formatJsonReport } from "../../src/output/json-reporter.js";
 import { formatTerminalReport } from "../../src/output/terminal-reporter.js";
 import { scanRepository } from "../../src/repository/repository-scanner.js";
 import { buildDockerRunArgs, runTestsInDocker } from "../../src/testing/test-runner.js";
@@ -272,6 +272,32 @@ describe("Phase 8 security & adversarial hardening", () => {
     expect(rendered).not.toContain("\x1b");
     expect(rendered).not.toContain("\x07");
     expect(rendered).toContain("SpoofedTitle");
+
+    const jsonOut = formatJsonReport({
+      mode: "diff",
+      repositoryPath: "/repo",
+      provider: "api",
+      model: "gpt-4o",
+      reviewedFiles: ["src/a.ts"],
+      findings: [
+        {
+          severity: "high",
+          category: "security",
+          file: "src/a.ts",
+          line: 1,
+          title: "Hardcoded AIzaSyLeakTestSecret12345",
+          evidence: "const k = 'sk-LeakTestSecret987654';",
+          description: "Key leak",
+          suggestion: "Rotate AIzaSyLeakTestSecret12345"
+        }
+      ],
+      warnings: ["Warn sk-LeakTestSecret987654"],
+      batchesProcessed: 1,
+      durationMs: 10
+    });
+    expect(jsonOut).not.toContain("AIzaSyLeakTestSecret12345");
+    expect(jsonOut).not.toContain("sk-LeakTestSecret987654");
+    expect(jsonOut).toContain("AIza...2345");
   });
 
   it("enforces ignorePaths from config inside scanRepository and rejects empty/bad config keys and custom URLs", async () => {
@@ -360,5 +386,153 @@ describe("Phase 8 security & adversarial hardening", () => {
     expect(() => new EmbeddingRetriever({ baseUrl: "file:///tmp" })).toThrow(
       'Unsupported protocol "file:"'
     );
+  });
+
+  it("refuses HTTP 3xx redirects to block SSRF and auth-header forwarding", async () => {
+    const mockFetch = vi.fn().mockResolvedValue(
+      new Response(null, {
+        status: 307,
+        headers: { Location: "http://169.254.169.254/latest/meta-data" }
+      })
+    );
+
+    await expect(
+      fetchWithTimeout({
+        provider: "api",
+        baseUrl: "https://api.example.com",
+        path: "/v1/chat/completions",
+        method: "POST",
+        timeoutMs: 5000,
+        fetchFn: mockFetch
+      })
+    ).rejects.toThrow("refused HTTP 307 redirect for security");
+    expect(mockFetch).toHaveBeenCalledWith(
+      "https://api.example.com/v1/chat/completions",
+      expect.objectContaining({ redirect: "manual" })
+    );
+  });
+
+  it("loads root .carrotrc.json from subdirectories, forwards saved ollamaBaseUrl, and blocks unsupported --file --gaps-only", async () => {
+    const repo = makeTempDir("carrot-subdir-rc-");
+    mkdirSync(join(repo, "src"), { recursive: true });
+    mkdirSync(join(repo, "vendor"), { recursive: true });
+    execFileSync("git", ["init"], { cwd: repo, stdio: "ignore" });
+    writeFileSync(
+      join(repo, ".carrotrc.json"),
+      JSON.stringify({ ignorePaths: ["vendor"] })
+    );
+    writeFileSync(join(repo, "package.json"), '{"name":"t"}');
+    writeFileSync(join(repo, "src", "app.ts"), "export function appFn() { return 1; }");
+    writeFileSync(join(repo, "vendor", "ignored.ts"), "export function vFn() { return 1; }");
+
+    const logs: string[] = [];
+    const errors: string[] = [];
+    const resolveProvider = vi.fn().mockResolvedValue({
+      name: "ollama",
+      checkAvailability: vi.fn(),
+      selectModel: vi.fn().mockResolvedValue("qwen2.5-coder:3b"),
+      complete: vi.fn().mockImplementation(async (req: { messages: Array<{ content: string }> }) => {
+        const sys = req.messages[0]?.content ?? "";
+        return {
+          provider: "ollama",
+          model: "qwen2.5-coder:3b",
+          content: sys.includes("test engineer")
+            ? '```ts\nimport { it, expect } from "vitest";\nimport { appFn } from "../src/app.js";\nit("works", () => expect(appFn()).toBe(1));\n```'
+            : '{"findings":[]}',
+          done: true
+        };
+      })
+    });
+
+    const program = createCliProgram({
+      loadConfig: async () => ({
+        defaultProvider: "ollama",
+        ollamaBaseUrl: "http://127.0.0.1:19999"
+      }),
+      resolveProvider,
+      log: (m) => logs.push(m),
+      error: (m) => errors.push(m),
+      setExitCode: vi.fn(),
+      isInteractive: false
+    });
+
+    // Subdirectory review --all --collect-only finds root .carrotrc.json and excludes vendor/
+    await program.parseAsync([
+      "node",
+      "carrot",
+      "review",
+      "--all",
+      "--collect-only",
+      "--path",
+      join(repo, "src")
+    ]);
+    expect(logs.join("\n")).toContain("Scanned 3 eligible source file(s)");
+
+    // orchestrateReview forwards ollamaBaseUrl to resolveProvider
+    await orchestrateReview(
+      {
+        mode: "all",
+        repositoryPath: repo,
+        runAiReview: true,
+        provider: "ollama",
+        ollamaBaseUrl: "http://127.0.0.1:19999",
+        ignorePaths: ["vendor"]
+      },
+      { resolveProvider }
+    );
+    expect(resolveProvider).toHaveBeenCalledWith(
+      expect.objectContaining({ ollamaBaseUrl: "http://127.0.0.1:19999" })
+    );
+
+    // Subdirectory carrot test --all forwards ollamaBaseUrl and skips vendor/
+    logs.length = 0;
+    await program.parseAsync([
+      "node",
+      "carrot",
+      "test",
+      "--all",
+      "--path",
+      join(repo, "src"),
+      "--format",
+      "json"
+    ]);
+    const testReport = JSON.parse(logs.join("\n")) as {
+      reports: Array<{ targetFile: string }>;
+    };
+    expect(testReport.reports.map((r) => r.targetFile)).toEqual(["src/app.ts"]);
+
+    await program.parseAsync([
+      "node",
+      "carrot",
+      "test",
+      "--file",
+      "package.json",
+      "--gaps-only",
+      "--path",
+      repo
+    ]);
+    expect(errors.some((e) => e.includes("only supported for TypeScript and JavaScript"))).toBe(true);
+  });
+
+  it("excludes filtered untracked files when buildDiffReviewBatches overflows into multi-batch mode", () => {
+    const bigDiff =
+      "diff --git a/src/a.ts b/src/a.ts\n+++ b/src/a.ts\n" +
+      "+const x = 1;\n".repeat(400);
+    const batches = buildDiffReviewBatches(
+      {
+        stagedDiff: bigDiff,
+        unstagedDiff: "",
+        untrackedFiles: [
+          { path: "vendor/skip.ts", content: "export const bad = 1;" },
+          { path: "src/keep.ts", content: "export const ok = 1;" }
+        ]
+      },
+      1000,
+      200,
+      ["vendor"]
+    );
+    const allFiles = batches.flatMap((b) => b.validFiles);
+    expect(allFiles).toContain("src/keep.ts");
+    expect(allFiles).not.toContain("vendor/skip.ts");
   });
 });

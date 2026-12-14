@@ -1,5 +1,6 @@
 import type { CollectedGitChanges } from "../git/change-collector.js";
 import type { RepositoryScanResult } from "../repository/repository-scanner.js";
+import { stripTerminalControlChars } from "../utils/logger.js";
 import {
   SEVERITY_ORDER,
   type FindingSeverity,
@@ -210,7 +211,7 @@ export async function runCodeReview(
     }
 
     options.onProgress?.(
-      `Reviewing batch ${index + 1}/${batches.length} with ${options.provider.name} (${model})...`
+      `Reviewing batch ${index + 1}/${batches.length} with ${stripTerminalControlChars(options.provider.name)} (${stripTerminalControlChars(model)})...`
     );
 
     const result = await reviewSingleBatch(batch, model, options);

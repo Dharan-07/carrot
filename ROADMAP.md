@@ -158,7 +158,7 @@
 - [ ] Package and publish CLI to npm:
   - [ ] Choose unique/scoped npm package name (e.g. `@<handle>/carrot` with `publishConfig.access: "public"`, keeping `"bin": { "carrot": "./dist/cli/index.js" }`).
   - [x] Add `"files": ["dist", "README.md", "LICENSE"]` whitelist in `package.json` so source/tests/scratch files are excluded.
-  - [x] Add `"engines": { "node": ">=20.0.0" }` and `"prepublishOnly": "npm run build && npm test"`.
+  - [x] Add `"engines": { "node": ">=22.12.0" }` and `"prepublishOnly": "npm run build && npm test"`.
   - [x] Fill package metadata (`description`, `keywords`, `license`, `publishConfig`).
   - [x] Read CLI `--version` dynamically from `package.json` instead of hardcoding.
   - [x] Verify tarball contents with `npm pack --dry-run` before `npm publish`.

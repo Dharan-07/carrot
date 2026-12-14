@@ -348,10 +348,10 @@ export function buildDiffReviewBatches(
     flushDiffBatch();
   }
 
-  if (changes.untrackedFiles.length > 0) {
+  if (filteredUntracked.length > 0) {
     batches.push(
       ...buildFileReviewBatches(
-        changes.untrackedFiles,
+        filteredUntracked,
         maxContextTokens,
         reserveTokens
       )

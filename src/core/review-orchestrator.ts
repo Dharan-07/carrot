@@ -20,6 +20,8 @@ import {
   type CollectedGitChanges
 } from "../git/change-collector.js";
 import {
+  compileGitignorePatterns,
+  isGitignored,
   scanRepository,
   type RepositoryScanResult,
   type ScanRepositoryOptions
@@ -37,6 +39,7 @@ export interface ReviewOptions {
   model?: string;
   apiKey?: string;
   apiBaseUrl?: string;
+  ollamaBaseUrl?: string;
   maxContextTokens?: number;
   timeoutMs?: number;
   ignorePaths?: string[];
@@ -102,7 +105,20 @@ export async function orchestrateReview(
 
   if (options.mode === "diff") {
     options.onProgress?.("Collecting Git changes (staged, unstaged, untracked)...");
-    const changes = await collectChanges(options.repositoryPath);
+    const rawChanges = await collectChanges(options.repositoryPath);
+    const ignoreMatchers = options.ignorePaths?.length
+      ? compileGitignorePatterns(options.ignorePaths.join("\n"))
+      : [];
+    const changes =
+      ignoreMatchers.length > 0
+        ? {
+            ...rawChanges,
+            untrackedFiles: rawChanges.untrackedFiles.filter(
+              (f) => !isGitignored(f.path, ignoreMatchers)
+            )
+          }
+        : rawChanges;
+    const resolvedDiffRoot = rawChanges.rootPath ?? options.repositoryPath;
     const hasChanges = Boolean(
       changes.stagedDiff ||
         changes.unstagedDiff ||
@@ -111,14 +127,14 @@ export async function orchestrateReview(
 
     baseResult = {
       mode: "diff",
-      repositoryPath: options.repositoryPath,
+      repositoryPath: resolvedDiffRoot,
       changes,
       hasChanges
     };
 
     reviewInput = {
       mode: "diff",
-      repositoryPath: options.repositoryPath,
+      repositoryPath: resolvedDiffRoot,
       changes
     };
   } else {
@@ -162,6 +178,7 @@ export async function orchestrateReview(
         model: options.model,
         apiKey: options.apiKey,
         apiBaseUrl: options.apiBaseUrl,
+        ollamaBaseUrl: options.ollamaBaseUrl,
         numCtx: options.maxContextTokens,
         timeoutMs: options.timeoutMs
       });

@@ -6,7 +6,7 @@ Carrot combines deterministic repository analysis, Git diff/file collection, loc
 
 ## Requirements
 
-- **Node.js** `>= 20.0.0` (tested on Node 22)
+- **Node.js** `>= 22.12.0` (tested on Node 22)
 - **Git** (for `--diff` reviews and repository root discovery)
 - **Ollama** (optional, for 100% local LLM inference) or an API key (Gemini, OpenAI, Groq, OpenRouter, or custom OpenAI-compatible endpoint)
 - **Docker** (required only when running `carrot test --run` / `--mutate`)
