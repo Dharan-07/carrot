@@ -147,21 +147,21 @@
 **Objective:** Make Carrot dependable as a developer tool and publish it as an npm CLI package.
 
 - [x] Add user configuration management (`~/.carrot/config.json` + `carrot config`).
-- [ ] Add project-level configuration support (e.g. `.carrotrc.json`).
-- [ ] Add structured logging.
-- [ ] Improve performance and memory usage.
-- [ ] Add cancellation and timeout handling.
-- [ ] Add security tests.
-- [ ] Add evaluation datasets.
-- [ ] Benchmark review quality.
-- [ ] Write documentation (`README.md`).
+- [x] Add project-level configuration support (`.carrotrc.json`, secrets ignored).
+- [x] Add structured logging (`src/utils/logger.ts` with `CARROT_LOG_LEVEL` & secret masking).
+- [x] Improve performance and memory usage (low-load batching & pure-Node Alpine Docker runner).
+- [x] Add cancellation and timeout handling (`--timeout`, `SIGINT` cleanup).
+- [x] Add security tests (`tests/hardening/security.test.ts`).
+- [x] Add evaluation datasets (`tests/hardening/benchmark.test.ts`).
+- [x] Benchmark review quality (offline grounded/dedup/hallucination benchmark).
+- [x] Write documentation (`README.md`, `LICENSE`).
 - [ ] Package and publish CLI to npm:
   - [ ] Choose unique/scoped npm package name (e.g. `@<handle>/carrot` with `publishConfig.access: "public"`, keeping `"bin": { "carrot": "./dist/cli/index.js" }`).
-  - [ ] Add `"files": ["dist", "README.md", "LICENSE"]` whitelist in `package.json` so source/tests/scratch files are excluded.
-  - [ ] Add `"engines": { "node": ">=20.0.0" }` and `"prepublishOnly": "npm run build && npm test"`.
-  - [ ] Fill package metadata (`description`, `keywords`, `author`, `repository`, `license`).
-  - [ ] Read CLI `--version` dynamically from `package.json` instead of hardcoding.
-  - [ ] Verify tarball contents with `npm pack --dry-run` before `npm publish`.
+  - [x] Add `"files": ["dist", "README.md", "LICENSE"]` whitelist in `package.json` so source/tests/scratch files are excluded.
+  - [x] Add `"engines": { "node": ">=20.0.0" }` and `"prepublishOnly": "npm run build && npm test"`.
+  - [x] Fill package metadata (`description`, `keywords`, `license`, `publishConfig`).
+  - [x] Read CLI `--version` dynamically from `package.json` instead of hardcoding.
+  - [x] Verify tarball contents with `npm pack --dry-run` before `npm publish`.
 - [ ] Create GitHub release.
 
 ---

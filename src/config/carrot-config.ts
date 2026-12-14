@@ -3,6 +3,8 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ProviderMode } from "../ai/provider-factory.js";
 
+export const PROJECT_CONFIG_FILENAME = ".carrotrc.json";
+
 export interface CarrotConfig {
   defaultProvider?: ProviderMode;
   apiKey?: string;
@@ -11,6 +13,10 @@ export interface CarrotConfig {
   ollamaBaseUrl?: string;
   ollamaModel?: string;
   numCtx?: number;
+  timeoutMs?: number;
+  context?: boolean;
+  embeddings?: boolean;
+  ignorePaths?: string[];
 }
 
 export function getDefaultConfigPath(
@@ -38,6 +44,33 @@ export async function loadCarrotConfig(
   } catch {
     return {};
   }
+}
+
+/**
+ * Loads project-level `.carrotrc.json` from `repoRoot` if present.
+ * Never reads `apiKey` from a repository config file to prevent accidental secret leakage.
+ */
+export async function loadProjectConfig(
+  repoRoot: string
+): Promise<Omit<CarrotConfig, "apiKey">> {
+  const projectConfigPath = join(repoRoot, PROJECT_CONFIG_FILENAME);
+  const rawConfig = await loadCarrotConfig(projectConfigPath);
+  const { apiKey: _ignoredSecret, ...safeProjectConfig } = rawConfig;
+  return safeProjectConfig;
+}
+
+/**
+ * Merges global user config with project-level overrides (project wins, excluding secrets).
+ */
+export function resolveEffectiveConfig(
+  userConfig: CarrotConfig,
+  projectConfig: Omit<CarrotConfig, "apiKey">
+): CarrotConfig {
+  return {
+    ...userConfig,
+    ...projectConfig,
+    apiKey: userConfig.apiKey
+  };
 }
 
 /**

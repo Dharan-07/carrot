@@ -2,20 +2,40 @@
   "type": "module",
   "name": "carrot",
   "version": "1.0.0",
+  "description": "Local-first AI code reviewer and autonomous Docker-isolated test engineer CLI",
   "main": "dist/cli/index.js",
   "bin": {
     "carrot": "./dist/cli/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
   },
   "scripts": {
     "build": "tsc",
     "carrot": "tsx src/cli/index.ts",
     "test": "vitest run",
-    "test-pandra-punda": "vitest run"
+    "prepublishOnly": "npm run build && npm test"
   },
-  "keywords": [],
+  "keywords": [
+    "ai",
+    "code-review",
+    "test-generator",
+    "ollama",
+    "cli",
+    "typescript",
+    "vitest",
+    "docker"
+  ],
   "author": "",
   "license": "ISC",
-  "description": "",
+  "publishConfig": {
+    "access": "public"
+  },
   "dependencies": {
     "commander": "^15.1.0",
     "zod": "^4.6.7"

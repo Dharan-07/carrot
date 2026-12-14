@@ -2,6 +2,7 @@
 
 import { realpathSync } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { dirname, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Command } from "commander";
@@ -15,10 +16,18 @@ import {
   clearCarrotConfig,
   getDefaultConfigPath,
   loadCarrotConfig,
+  loadProjectConfig,
   maskApiKey,
+  resolveEffectiveConfig,
   saveCarrotConfig,
   type CarrotConfig
 } from "../config/carrot-config.js";
+import {
+  createLogger,
+  maskSensitiveText,
+  resolveLogLevel,
+  type Logger
+} from "../utils/logger.js";
 import {
   orchestrateReview,
   type ReviewMode
@@ -118,6 +127,7 @@ export interface CliDependencies {
   loadConfig?: () => Promise<CarrotConfig>;
   saveConfig?: (updates: Partial<CarrotConfig>) => Promise<CarrotConfig>;
   clearConfig?: () => Promise<void>;
+  logger?: Logger;
   isInteractive?: boolean;
   env?: Record<string, string | undefined>;
   log?: (message: string) => void;
@@ -222,6 +232,18 @@ async function resolveNonClobberingTestPath(
   return defaultPath.replace(/\.test\.ts$/i, ".generated.test.ts");
 }
 
+function getPackageVersion(): string {
+  try {
+    const req = createRequire(import.meta.url);
+    const pkg = req("../../package.json") as { version?: unknown };
+    return typeof pkg.version === "string" && pkg.version.trim()
+      ? pkg.version.trim()
+      : "1.0.0";
+  } catch {
+    return "1.0.0";
+  }
+}
+
 /**
  * Builds the Commander CLI program with injectable dependencies for testing.
  */
@@ -261,13 +283,16 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
     ((code: number) => {
       process.exitCode = code;
     });
+  const cliLogger =
+    deps.logger ??
+    createLogger({ level: resolveLogLevel(undefined, env) });
 
   const program = new Command();
 
   program
     .name("carrot")
     .description("Local AI Code Reviewer & Autonomous Test Engineer")
-    .version("1.0.0");
+    .version(getPackageVersion());
 
   async function resolveCliProviderSettings(options: {
     provider?: string;
@@ -278,11 +303,18 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
     timeout?: string;
     collectOnly?: boolean;
     chooseModel?: boolean;
+    projectRoot?: string;
   }) {
-    const savedConfig = await loadConfig();
+    const userConfig = await loadConfig();
+    const projectConfig = options.projectRoot
+      ? await loadProjectConfig(options.projectRoot)
+      : {};
+    const savedConfig = resolveEffectiveConfig(userConfig, projectConfig);
     const maxContextTokens =
       parsePositiveIntOption(options.numCtx, "--num-ctx") ?? savedConfig.numCtx;
-    const timeoutMs = parsePositiveIntOption(options.timeout, "--timeout");
+    const timeoutMs =
+      parsePositiveIntOption(options.timeout, "--timeout") ??
+      savedConfig.timeoutMs;
 
     let provider: ProviderMode;
     let model = options.model;
@@ -342,7 +374,15 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
       provider = "auto";
     }
 
-    return { provider, model, apiKey, apiBaseUrl, maxContextTokens, timeoutMs };
+    return {
+      provider,
+      model,
+      apiKey,
+      apiBaseUrl,
+      maxContextTokens,
+      timeoutMs,
+      savedConfig
+    };
   }
 
   program
@@ -377,15 +417,20 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
           apiKey,
           apiBaseUrl,
           maxContextTokens,
-          timeoutMs
-        } = await resolveCliProviderSettings(options);
+          timeoutMs,
+          savedConfig
+        } = await resolveCliProviderSettings({
+          ...options,
+          projectRoot: repositoryPath
+        });
 
+        cliLogger.info("review.start", { mode, repositoryPath, provider, model });
         const result = await orchestrate({
           mode,
           repositoryPath,
           runAiReview: !options.collectOnly,
-          includeContext: Boolean(options.context),
-          useEmbeddings: Boolean(options.embeddings),
+          includeContext: Boolean(options.context ?? savedConfig.context),
+          useEmbeddings: Boolean(options.embeddings ?? savedConfig.embeddings),
           provider,
           model,
           apiKey,
@@ -394,6 +439,10 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
           timeoutMs,
           onProgress:
             format === "json" ? undefined : (message) => log(message)
+        });
+        cliLogger.info("review.complete", {
+          mode,
+          findings: result.report?.findings.length ?? 0
         });
 
         if (result.report) {
@@ -640,7 +689,18 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
           apiBaseUrl,
           maxContextTokens,
           timeoutMs
-        } = await resolveCliProviderSettings(options);
+        } = await resolveCliProviderSettings({
+          ...options,
+          projectRoot: repoRoot
+        });
+
+        cliLogger.info("test.start", {
+          targetMode,
+          repoRoot,
+          fileCount: filesToGenerate.length,
+          provider,
+          model
+        });
 
         const resolvedProvider = await resolveProvider({
           provider,
@@ -651,13 +711,25 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
           timeoutMs
         });
 
+        let cancelled = false;
+        const onSigInt = () => {
+          cancelled = true;
+          cliLogger.warn("test.cancelled", { completed: reports.length });
+          setExitCode(130);
+        };
+        process.once("SIGINT", onSigInt);
+
         const existingTestPathSet = new Set(
           existingTestFiles.map((tf) => tf.path.replaceAll("\\", "/").replace(/^\.\//, ""))
         );
         const reports: AutonomousTestReport[] = [];
         const failures: Array<{ file: string; error: string }> = [];
 
-        for (let idx = 0; idx < filesToGenerate.length; idx++) {
+        try {
+          for (let idx = 0; idx < filesToGenerate.length; idx++) {
+            if (cancelled) {
+              break;
+            }
           const tf = filesToGenerate[idx];
           if (format !== "json" && filesToGenerate.length > 1) {
             log(
@@ -720,9 +792,12 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
             }
             failures.push({ file: tf.path, error: msg });
             if (format === "terminal") {
-              error(`Error on ${tf.path}: ${msg}`);
+              error(`Error on ${tf.path}: ${maskSensitiveText(msg)}`);
             }
           }
+        }
+        } finally {
+          process.off("SIGINT", onSigInt);
         }
 
         if (format === "json") {
