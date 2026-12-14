@@ -54,6 +54,7 @@ function compileGitignorePatterns(content: string): RegExp[] {
     }
 
     const escaped = trimmed
+      .replace(/\*+/g, (stars) => (stars.length > 1 ? "**" : "*"))
       .replace(/[.+^${}()|[\]\\]/g, "\\$&")
       .replace(/\*\*/g, "__DOUBLE_STAR__")
       .replace(/\*/g, "[^/]*")
@@ -121,7 +122,7 @@ async function listCandidateFiles(rootPath: string): Promise<string[]> {
     const { stdout } = await execFileAsync(
       "git",
       ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
-      { cwd: rootPath, encoding: "utf8" }
+      { cwd: rootPath, encoding: "utf8", maxBuffer: 10 * 1024 * 1024 }
     );
 
     return stdout

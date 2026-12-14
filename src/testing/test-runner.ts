@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -49,6 +50,8 @@ function assertSafeContainerRelativePath(relPath: string): string {
   const normalized = normalizePosix(relPath);
   if (
     !normalized ||
+    relPath.includes("\0") ||
+    /^[a-zA-Z]:/.test(relPath) ||
     isAbsolute(relPath) ||
     normalized.startsWith("/") ||
     normalized.split("/").includes("..")
@@ -95,6 +98,7 @@ export interface DockerArgsInput {
   stageDir?: string;
   stagedTestPath?: string;
   runnerDir?: string;
+  containerName?: string;
   stagedOverrides?: Array<{ hostPath: string; containerRelPath: string }>;
   image?: string;
   memory?: string;
@@ -114,6 +118,7 @@ export function buildDockerRunArgs(input: DockerArgsInput): string[] {
   const args: string[] = [
     "run",
     "--rm",
+    ...(input.containerName ? ["--name", input.containerName] : []),
     "--network",
     "none",
     "--cpus",
@@ -236,10 +241,12 @@ export async function runTestsInDocker(
       }
     }
 
+    const containerName = `carrot-run-${randomUUID().slice(0, 12)}`;
     const args = buildDockerRunArgs({
       repositoryPath: options.repositoryPath,
       testRelativePath: testRel,
       stageDir,
+      containerName,
       stagedOverrides,
       image: options.image,
       memory: options.memory,
@@ -275,6 +282,13 @@ export async function runTestsInDocker(
 
       const timedOut = Boolean(err.killed || err.signal === "SIGTERM");
       const exitCode = typeof err.code === "number" ? err.code : 1;
+
+      if (timedOut) {
+        await execFn("docker", ["rm", "-f", containerName], {
+          timeout: 5_000,
+          encoding: "utf8"
+        }).catch(() => {});
+      }
 
       return {
         exitCode,

@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import { dirname, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Command } from "commander";
+import { validateHttpBaseUrl } from "../ai/http-utils.js";
 import type { LLMProvider } from "../ai/llm-provider.js";
 import {
   resolveLLMProvider,
@@ -207,8 +208,11 @@ export function parsePositiveIntOption(
     throw new Error(`${flagName} must be a positive integer, got "${raw}".`);
   }
   const parsed = Number.parseInt(raw.trim(), 10);
-  if (parsed <= 0) {
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
     throw new Error(`${flagName} must be a positive integer, got "${raw}".`);
+  }
+  if (flagName === "--timeout" && parsed > 2_147_483_647) {
+    throw new Error(`${flagName} must be <= 2147483647 ms, got "${raw}".`);
   }
   return parsed;
 }
@@ -484,7 +488,7 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
         );
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        error(`Error: ${message}`);
+        error(`Error: ${maskSensitiveText(message)}`);
         setExitCode(1);
       }
     });
@@ -859,7 +863,7 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        error(`Error: ${message}`);
+        error(`Error: ${maskSensitiveText(message)}`);
         setExitCode(1);
       }
     });
@@ -892,7 +896,7 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
           }
         }
         if (options.apiBaseUrl !== undefined) {
-          updates.apiBaseUrl = options.apiBaseUrl.trim();
+          updates.apiBaseUrl = validateHttpBaseUrl(options.apiBaseUrl, "API");
         }
         if (options.apiModel !== undefined) {
           updates.apiModel = options.apiModel.trim();
@@ -901,7 +905,7 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
           updates.ollamaModel = options.ollamaModel.trim();
         }
         if (options.ollamaBaseUrl !== undefined) {
-          updates.ollamaBaseUrl = options.ollamaBaseUrl.trim();
+          updates.ollamaBaseUrl = validateHttpBaseUrl(options.ollamaBaseUrl, "Ollama");
         }
         if (options.numCtx !== undefined) {
           updates.numCtx = parsePositiveIntOption(options.numCtx, "--num-ctx");
@@ -917,7 +921,7 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
         log(`Configuration saved to ${configPath}`);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        error(`Error: ${message}`);
+        error(`Error: ${maskSensitiveText(message)}`);
         setExitCode(1);
       }
     });
@@ -941,7 +945,7 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
         );
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        error(`Error: ${message}`);
+        error(`Error: ${maskSensitiveText(message)}`);
         setExitCode(1);
       }
     });
@@ -955,7 +959,7 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
         log(`Cleared configuration at ${configPath}`);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        error(`Error: ${message}`);
+        error(`Error: ${maskSensitiveText(message)}`);
         setExitCode(1);
       }
     });

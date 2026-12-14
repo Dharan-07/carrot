@@ -4,6 +4,7 @@ import { realpath } from "node:fs/promises";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
+const GIT_MAX_BUFFER_BYTES = 10 * 1024 * 1024;
 
 export interface GitChanges {
   rootPath: string;
@@ -27,19 +28,19 @@ export async function getGitChanges(
       execFileAsync(
         "git",
         ["diff", "--no-ext-diff", "--unified=3"],
-        { cwd: rootPath, encoding: "utf8" }
+        { cwd: rootPath, encoding: "utf8", maxBuffer: GIT_MAX_BUFFER_BYTES }
       ),
 
       execFileAsync(
         "git",
         ["diff", "--cached", "--no-ext-diff", "--unified=3"],
-        { cwd: rootPath, encoding: "utf8" }
+        { cwd: rootPath, encoding: "utf8", maxBuffer: GIT_MAX_BUFFER_BYTES }
       ),
 
       execFileAsync(
         "git",
         ["ls-files", "--others", "--exclude-standard", "-z"],
-        { cwd: rootPath, encoding: "utf8" }
+        { cwd: rootPath, encoding: "utf8", maxBuffer: GIT_MAX_BUFFER_BYTES }
       )
     ]);
 

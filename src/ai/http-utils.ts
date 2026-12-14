@@ -1,8 +1,39 @@
+import { maskSensitiveText } from "../utils/logger.js";
 import { LLMProviderError } from "./llm-provider.js";
 
 const TRANSIENT_STATUS_CODES = new Set([429, 502, 503, 504]);
 const DEFAULT_TRANSIENT_RETRIES = 2;
 const DEFAULT_RETRY_DELAY_MS = 1000;
+const MAX_ERROR_BODY_CHARS = 1500;
+const MAX_SETTIMEOUT_MS = 2_147_483_647;
+
+/**
+ * Validates that an AI endpoint base URL uses HTTP or HTTPS with no control characters.
+ */
+export function validateHttpBaseUrl(rawUrl: string, providerLabel = "AI"): string {
+  const trimmed = rawUrl.trim().replace(/\/+$/, "");
+  if (!trimmed || /[\r\n\0]/.test(trimmed)) {
+    throw new LLMProviderError(`Invalid ${providerLabel} base URL.`, {
+      provider: providerLabel
+    });
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new LLMProviderError(
+      `Invalid ${providerLabel} base URL "${trimmed}".`,
+      { provider: providerLabel }
+    );
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new LLMProviderError(
+      `Unsupported protocol "${parsed.protocol}" for ${providerLabel} base URL; expected http: or https:.`,
+      { provider: providerLabel }
+    );
+  }
+  return trimmed;
+}
 
 export interface HttpRequestOptions extends RequestInit {
   provider: string;
@@ -66,6 +97,10 @@ export async function fetchWithTimeout(
   const maxRetries = options.maxRetries ?? DEFAULT_TRANSIENT_RETRIES;
   const baseDelayMs = options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
   const sleep = options.sleepFn ?? defaultSleep;
+  const effectiveTimeoutMs =
+    Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
+      ? Math.min(options.timeoutMs, MAX_SETTIMEOUT_MS)
+      : 120_000;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     const controller = new AbortController();
@@ -74,7 +109,7 @@ export async function fetchWithTimeout(
     const timer = setTimeout(() => {
       timedOut = true;
       controller.abort();
-    }, options.timeoutMs);
+    }, effectiveTimeoutMs);
 
     const onExternalAbort = (): void => {
       controller.abort();
@@ -97,7 +132,10 @@ export async function fetchWithTimeout(
       });
 
       if (!response.ok) {
-        const errorText = await response.text().catch(() => "");
+        const rawErrorText = await response.text().catch(() => "");
+        const errorText = maskSensitiveText(
+          rawErrorText.slice(0, MAX_ERROR_BODY_CHARS)
+        );
         const isHardQuotaLimit =
           response.status === 429 &&
           /insufficient_quota|exceeded your current quota|billing|RESOURCE_EXHAUSTED/i.test(
@@ -140,7 +178,7 @@ export async function fetchWithTimeout(
 
       if (timedOut) {
         throw makeError(
-          `${options.provider} request timed out after ${options.timeoutMs}ms`,
+          `${options.provider} request timed out after ${effectiveTimeoutMs}ms`,
           { cause: error }
         );
       }
@@ -149,7 +187,9 @@ export async function fetchWithTimeout(
         throw makeError(`${options.provider} request was aborted`, { cause: error });
       }
 
-      const reason = error instanceof Error ? error.message : String(error);
+      const reason = maskSensitiveText(
+        error instanceof Error ? error.message : String(error)
+      );
       throw makeError(
         `Failed to connect to ${options.provider} at ${options.baseUrl}: ${reason}`,
         { cause: error }

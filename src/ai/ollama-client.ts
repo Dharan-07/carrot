@@ -1,4 +1,4 @@
-import { fetchWithTimeout, readLineStream } from "./http-utils.js";
+import { fetchWithTimeout, readLineStream, validateHttpBaseUrl } from "./http-utils.js";
 import {
   LLMProviderError,
   estimateTokenCount,
@@ -138,7 +138,10 @@ export class OllamaClient {
   private readonly fetchFn: typeof fetch;
 
   constructor(config: OllamaClientConfig = {}) {
-    this.baseUrl = (config.baseUrl ?? DEFAULT_OLLAMA_BASE_URL).replace(/\/+$/, "");
+    this.baseUrl = validateHttpBaseUrl(
+      config.baseUrl ?? DEFAULT_OLLAMA_BASE_URL,
+      "Ollama"
+    );
     this.defaultModel = config.defaultModel;
     this.preferredModels = config.preferredModels ?? DEFAULT_MODEL_PREFERENCES;
     this.defaultNumCtx = config.defaultNumCtx ?? DEFAULT_NUM_CTX;

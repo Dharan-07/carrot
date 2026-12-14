@@ -92,6 +92,7 @@ export async function readSafeSourceFile(
   }
 
   try {
+    const resolvedRoot = await realpath(rootDir);
     const fileInfo = await lstat(absolutePath);
 
     // Reject symbolic links and non-regular files.
@@ -102,7 +103,7 @@ export async function readSafeSourceFile(
     // Resolve the actual path to prevent parent-directory symlink escapes.
     const actualPath = await realpath(absolutePath);
 
-    if (!isInsideDirectory(rootDir, actualPath)) {
+    if (!isInsideDirectory(resolvedRoot, actualPath)) {
       return null;
     }
 

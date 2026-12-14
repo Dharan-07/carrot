@@ -46,30 +46,87 @@ export async function loadCarrotConfig(
   }
 }
 
+export type ProjectCarrotConfig = Pick<
+  CarrotConfig,
+  | "apiModel"
+  | "ollamaModel"
+  | "numCtx"
+  | "timeoutMs"
+  | "context"
+  | "embeddings"
+  | "ignorePaths"
+> & {
+  defaultProvider?: "auto" | "ollama";
+};
+
 /**
  * Loads project-level `.carrotrc.json` from `repoRoot` if present.
- * Never reads `apiKey` from a repository config file to prevent accidental secret leakage.
+ * Strictly whitelists safe non-secret, non-endpoint options so an untrusted repo
+ * cannot redirect user API keys (`apiBaseUrl`, `ollamaBaseUrl`) or inject credentials (`apiKey`).
  */
 export async function loadProjectConfig(
   repoRoot: string
-): Promise<Omit<CarrotConfig, "apiKey">> {
+): Promise<ProjectCarrotConfig> {
   const projectConfigPath = join(repoRoot, PROJECT_CONFIG_FILENAME);
-  const rawConfig = await loadCarrotConfig(projectConfigPath);
-  const { apiKey: _ignoredSecret, ...safeProjectConfig } = rawConfig;
-  return safeProjectConfig;
+  const raw = (await loadCarrotConfig(projectConfigPath)) as Record<
+    string,
+    unknown
+  >;
+  const safe: ProjectCarrotConfig = {};
+
+  if (raw.defaultProvider === "auto" || raw.defaultProvider === "ollama") {
+    safe.defaultProvider = raw.defaultProvider;
+  }
+  if (typeof raw.apiModel === "string" && raw.apiModel.trim()) {
+    safe.apiModel = raw.apiModel.trim();
+  }
+  if (typeof raw.ollamaModel === "string" && raw.ollamaModel.trim()) {
+    safe.ollamaModel = raw.ollamaModel.trim();
+  }
+  if (
+    typeof raw.numCtx === "number" &&
+    Number.isSafeInteger(raw.numCtx) &&
+    raw.numCtx > 0
+  ) {
+    safe.numCtx = raw.numCtx;
+  }
+  if (
+    typeof raw.timeoutMs === "number" &&
+    Number.isSafeInteger(raw.timeoutMs) &&
+    raw.timeoutMs > 0 &&
+    raw.timeoutMs <= 2_147_483_647
+  ) {
+    safe.timeoutMs = raw.timeoutMs;
+  }
+  if (typeof raw.context === "boolean") {
+    safe.context = raw.context;
+  }
+  if (typeof raw.embeddings === "boolean") {
+    safe.embeddings = raw.embeddings;
+  }
+  if (
+    Array.isArray(raw.ignorePaths) &&
+    raw.ignorePaths.every((p): p is string => typeof p === "string")
+  ) {
+    safe.ignorePaths = raw.ignorePaths;
+  }
+
+  return safe;
 }
 
 /**
- * Merges global user config with project-level overrides (project wins, excluding secrets).
+ * Merges global user config with project-level overrides (project wins, excluding secrets & endpoints).
  */
 export function resolveEffectiveConfig(
   userConfig: CarrotConfig,
-  projectConfig: Omit<CarrotConfig, "apiKey">
+  projectConfig: ProjectCarrotConfig
 ): CarrotConfig {
   return {
     ...userConfig,
     ...projectConfig,
-    apiKey: userConfig.apiKey
+    apiKey: userConfig.apiKey,
+    apiBaseUrl: userConfig.apiBaseUrl,
+    ollamaBaseUrl: userConfig.ollamaBaseUrl
   };
 }
 

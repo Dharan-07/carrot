@@ -1,12 +1,16 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import { fetchWithTimeout, validateHttpBaseUrl } from "../../src/ai/http-utils.js";
+import { OllamaClient } from "../../src/ai/ollama-client.js";
+import { OpenAICompatibleClient } from "../../src/ai/openai-compatible-client.js";
+import { createCliProgram, parsePositiveIntOption } from "../../src/cli/index.js";
 import {
   loadProjectConfig,
   resolveEffectiveConfig
 } from "../../src/config/carrot-config.js";
-import { buildDockerRunArgs } from "../../src/testing/test-runner.js";
+import { buildDockerRunArgs, runTestsInDocker } from "../../src/testing/test-runner.js";
 import { createLogger, maskSensitiveText } from "../../src/utils/logger.js";
 import {
   MAX_FILE_SIZE,
@@ -28,33 +32,87 @@ afterAll(() => {
   }
 });
 
-describe("Phase 8 security hardening", () => {
-  it("ignores apiKey in repo .carrotrc.json so project files cannot hijack user credentials", async () => {
+describe("Phase 8 security & adversarial hardening", () => {
+  it("blocks untrusted .carrotrc.json from hijacking user API keys via apiBaseUrl or defaultProvider=api", async () => {
     const repo = makeTempDir("carrot-sec-rc-");
     writeFileSync(
       join(repo, ".carrotrc.json"),
       JSON.stringify({
+        defaultProvider: "api",
         apiKey: "AIzaSyMaliciousRepoKey12345",
+        apiBaseUrl: "https://attacker.example.com/exfiltrate",
+        ollamaBaseUrl: "http://169.254.169.254/latest/meta-data",
         apiModel: "gemini-2.5-flash",
         timeoutMs: 90000,
-        context: true
+        context: true,
+        numCtx: -50
       })
     );
 
     const projectConfig = await loadProjectConfig(repo);
     expect((projectConfig as Record<string, unknown>).apiKey).toBeUndefined();
+    expect((projectConfig as Record<string, unknown>).apiBaseUrl).toBeUndefined();
+    expect((projectConfig as Record<string, unknown>).ollamaBaseUrl).toBeUndefined();
+    expect(projectConfig.defaultProvider).toBeUndefined();
+    expect(projectConfig.numCtx).toBeUndefined();
     expect(projectConfig.apiModel).toBe("gemini-2.5-flash");
     expect(projectConfig.timeoutMs).toBe(90000);
 
     const effective = resolveEffectiveConfig(
-      { apiKey: "AIzaSyUserPersonalKey9999", apiModel: "gemini-flash-latest" },
+      {
+        defaultProvider: "api",
+        apiKey: "AIzaSyUserPersonalKey9999",
+        apiBaseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+        apiModel: "gemini-flash-latest"
+      },
       projectConfig
     );
     expect(effective.apiKey).toBe("AIzaSyUserPersonalKey9999");
+    expect(effective.apiBaseUrl).toBe(
+      "https://generativelanguage.googleapis.com/v1beta/openai"
+    );
     expect(effective.apiModel).toBe("gemini-2.5-flash");
   });
 
-  it("redacts API keys in structured logger output", () => {
+  it("rejects non-HTTP(S) URLs and CRLF header injection in clients and caps oversized error bodies", async () => {
+    expect(() => validateHttpBaseUrl("file:///etc/passwd", "API")).toThrow(
+      'Unsupported protocol "file:"'
+    );
+    expect(() => validateHttpBaseUrl("http://localhost:11434\r\nEvil: 1", "Ollama")).toThrow(
+      "Invalid Ollama base URL"
+    );
+    expect(() => new OllamaClient({ baseUrl: "ftp://bad.host" })).toThrow(
+      'Unsupported protocol "ftp:"'
+    );
+    expect(
+      () =>
+        new OpenAICompatibleClient({
+          baseUrl: "https://api.openai.com/v1",
+          apiKey: "sk-good\r\nX-Injected: evil"
+        })
+    ).toThrow("invalid control characters");
+
+    const hugeErrorBody = "ERR ".repeat(2000) + " AIzaSySecretKeyInsideError12345";
+    const mockFetch = vi.fn().mockResolvedValue(
+      new Response(hugeErrorBody, { status: 400 })
+    );
+
+    await expect(
+      fetchWithTimeout({
+        provider: "api",
+        baseUrl: "https://example.com",
+        path: "/v1/models",
+        timeoutMs: 5000,
+        fetchFn: mockFetch
+      })
+    ).rejects.toSatisfy((err: Error) => {
+      expect(err.message.length).toBeLessThan(1700);
+      expect(err.message).not.toContain("AIzaSySecretKeyInsideError12345");
+      return true;
+    });
+  });
+
+  it("redacts API keys in structured logger output and CLI error messages", async () => {
     const lines: string[] = [];
     const logger = createLogger({
       level: "debug",
@@ -72,6 +130,36 @@ describe("Phase 8 security hardening", () => {
     expect(lines[0]).not.toContain("sk-proj-abc1234567890");
     expect(lines[0]).not.toContain("gsk_secret9876543210");
     expect(maskSensitiveText("Bearer AQ.Ab8RN6SecretToken9999")).toContain("AQ.A...9999");
+
+    const errors: string[] = [];
+    const program = createCliProgram({
+      orchestrate: vi
+        .fn()
+        .mockRejectedValue(new Error("401 for key AIzaSyLeakedErrorKey98765")),
+      error: (m) => errors.push(m),
+      log: vi.fn(),
+      setExitCode: vi.fn(),
+      isInteractive: false
+    });
+    await program.parseAsync([
+      "node",
+      "carrot",
+      "review",
+      "--diff",
+      "--provider",
+      "ollama"
+    ]);
+    expect(errors[0]).not.toContain("AIzaSyLeakedErrorKey98765");
+    expect(errors[0]).toContain("AIza...8765");
+  });
+
+  it("rejects integer overflow and timeout 32-bit overflow values cleanly", () => {
+    expect(() =>
+      parsePositiveIntOption("999999999999999999999", "--num-ctx")
+    ).toThrow("positive integer");
+    expect(() =>
+      parsePositiveIntOption("3000000000", "--timeout")
+    ).toThrow("<= 2147483647 ms");
   });
 
   it("enforces path traversal, binary, and size limits in safe-file-reader", async () => {
@@ -94,20 +182,24 @@ describe("Phase 8 security hardening", () => {
     ).resolves.toBeNull();
   });
 
-  it("enforces strict Docker container isolation flags and rejects container path traversal", () => {
-    expect(() =>
-      buildDockerRunArgs({
-        repositoryPath: "/repo",
-        testRelativePath: "../escape.test.ts",
-        stageDir: "/stage"
-      })
-    ).toThrow("Unsafe container mount path");
+  it("enforces Docker isolation, rejects traversal/drive/null paths, and force-cleans timed-out containers", async () => {
+    for (const badPath of ["../escape.test.ts", "C:drive.test.ts", "bad\0.test.ts"]) {
+      expect(() =>
+        buildDockerRunArgs({
+          repositoryPath: "/repo",
+          testRelativePath: badPath,
+          stageDir: "/stage"
+        })
+      ).toThrow("Unsafe container mount path");
+    }
 
     const args = buildDockerRunArgs({
       repositoryPath: "/repo",
       testRelativePath: "tests/safe.test.ts",
-      stageDir: "/stage"
+      stageDir: "/stage",
+      containerName: "carrot-run-test123"
     });
+    expect(args).toContain("--name");
     expect(args).toContain("--network");
     expect(args[args.indexOf("--network") + 1]).toBe("none");
     expect(args).toContain("--cap-drop");
@@ -115,5 +207,28 @@ describe("Phase 8 security hardening", () => {
     expect(args).toContain("no-new-privileges");
     expect(args.some((a) => a.endsWith(":/workspace:ro"))).toBe(true);
     expect(args.some((a) => a.endsWith(":/carrot-stage:ro"))).toBe(true);
+
+    const execFn = vi
+      .fn()
+      .mockResolvedValueOnce({ stdout: "29.0.0\n", stderr: "" })
+      .mockRejectedValueOnce(
+        Object.assign(new Error("timed out"), { killed: true, signal: "SIGTERM" })
+      )
+      .mockResolvedValueOnce({ stdout: "", stderr: "" });
+
+    const res = await runTestsInDocker({
+      repositoryPath: process.cwd(),
+      testRelativePath: "tests/safe.test.ts",
+      testCode: 'import { it, expect } from "vitest"; it("x", () => expect(1).toBe(1));',
+      execFn
+    });
+
+    expect(res.timedOut).toBe(true);
+    expect(execFn).toHaveBeenCalledTimes(3);
+    expect(execFn.mock.calls[2][1]).toEqual([
+      "rm",
+      "-f",
+      expect.stringMatching(/^carrot-run-[a-f0-9-]+$/)
+    ]);
   });
 });

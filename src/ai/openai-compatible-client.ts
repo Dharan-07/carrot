@@ -1,4 +1,4 @@
-import { fetchWithTimeout, readLineStream } from "./http-utils.js";
+import { fetchWithTimeout, readLineStream, validateHttpBaseUrl } from "./http-utils.js";
 import {
   LLMProviderError,
   type LLMCompletionRequest,
@@ -38,10 +38,11 @@ interface RawChatCompletionResponse {
 }
 
 function normalizeBaseUrl(rawUrl: string): string {
-  return rawUrl
+  const trimmed = rawUrl
     .trim()
     .replace(/\/+$/, "")
     .replace(/\/(chat\/completions|models)$/i, "");
+  return validateHttpBaseUrl(trimmed, "API");
 }
 
 function inferProviderLabel(baseUrl: string): string {
@@ -87,7 +88,13 @@ export class OpenAICompatibleClient implements LLMProvider {
   constructor(config: OpenAICompatibleConfig = {}) {
     this.baseUrl = normalizeBaseUrl(config.baseUrl ?? DEFAULT_OPENAI_BASE_URL);
     this.name = config.providerName ?? inferProviderLabel(this.baseUrl);
-    this.apiKey = config.apiKey?.trim() || undefined;
+    const trimmedKey = config.apiKey?.trim() || undefined;
+    if (trimmedKey && /[\r\n\0]/.test(trimmedKey)) {
+      throw new LLMProviderError("API key contains invalid control characters.", {
+        provider: this.name
+      });
+    }
+    this.apiKey = trimmedKey;
     this.defaultModel = config.defaultModel ?? DEFAULT_OPENAI_MODEL;
     this.defaultTimeoutMs = config.defaultTimeoutMs ?? DEFAULT_API_TIMEOUT_MS;
     this.requireApiKey =
