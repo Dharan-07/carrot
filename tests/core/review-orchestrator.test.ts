@@ -127,7 +127,7 @@ describe("orchestrateReview", () => {
       });
       expect(allResult.mode).toBe("all");
       if (allResult.mode === "all") {
-        expect(allResult.repositoryPath).toBe(realpathSync(repoDir));
+        expect(allResult.repositoryPath).toBe(realpathSync.native(repoDir));
         expect(allResult.fileCount).toBe(1);
         expect(allResult.scan.files[0].path).toBe("app.ts");
       }

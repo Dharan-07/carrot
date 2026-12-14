@@ -44,12 +44,12 @@ describe("repository-scanner", () => {
       mkdirSync(nested, { recursive: true });
 
       const root = await discoverRepositoryRoot(nested);
-      expect(root).toBe(realpathSync(tempDir));
+      expect(root).toBe(realpathSync.native(tempDir));
     });
 
     it("falls back to the resolved directory for a non-Git folder", async () => {
       const root = await discoverRepositoryRoot(tempDir);
-      expect(root).toBe(realpathSync(tempDir));
+      expect(root).toBe(realpathSync.native(tempDir));
     });
 
     it("throws when the target path is a file instead of a directory", async () => {
@@ -79,7 +79,7 @@ describe("repository-scanner", () => {
 
       const result = await scanRepository(tempDir);
 
-      expect(result.rootPath).toBe(realpathSync(tempDir));
+      expect(result.rootPath).toBe(realpathSync.native(tempDir));
       expect(result.files).toEqual([
         {
           path: "src/index.ts",

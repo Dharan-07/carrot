@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { realpathSync } from "node:fs";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -416,7 +416,8 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
       try {
         const mode = resolveReviewMode(options);
         const format = resolveOutputFormat(options.format);
-        const basePath = resolve(options.path ?? process.cwd());
+        const rawBasePath = resolve(options.path ?? process.cwd());
+        const basePath = await realpath(rawBasePath).catch(() => rawBasePath);
         const repositoryPath = await discoverRepositoryRoot(basePath).catch(
           () => basePath
         );
@@ -554,7 +555,8 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
           );
         }
 
-        const basePath = resolve(options.path ?? process.cwd());
+        const rawBasePath = resolve(options.path ?? process.cwd());
+        const basePath = await realpath(rawBasePath).catch(() => rawBasePath);
         let repoRoot = await discoverRepositoryRoot(basePath).catch(
           () => basePath
         );
@@ -1013,7 +1015,7 @@ function isMainModule(): boolean {
   }
 
   try {
-    return pathToFileURL(realpathSync(entry)).href === import.meta.url;
+    return pathToFileURL(realpathSync.native(entry)).href === import.meta.url;
   } catch {
     return false;
   }
