@@ -340,7 +340,57 @@ Returns token-budgeted contextPrompt injected into runCodeReview()
 
 ---
 
+## Phase 7 — Autonomous Test Engineer (`Completed`)
+
+### Purpose
+Analyze coverage gaps in existing tests, generate syntax-validated Vitest unit tests, execute them safely inside a network-isolated Docker container (never on the host), diagnose failures, iteratively repair failing tests, and measure test strength via mutation testing.
+
+### Flow
+
+```text
+carrot test [--file <path> | --diff | --all] [--gaps-only] [--limit N] [--write] [--run] [--mutate]
+   │
+   ▼
+runAutonomousTestEngineer()                        [src/testing/test-evaluator.ts]
+   │
+   ├──► 1. findCoverageGaps(targetFile, existingTestFiles)  [src/testing/test-generator.ts]
+   │       └── Uses analyzeSourceAst() to list exported functions/classes/methods
+   │           missing from existing *.test.ts / *.spec.ts files
+   │
+   ├──► 2. generateTestsForFile() + validateTestCodeSyntax()
+   │       └── Generates Vitest ESM test code & checks TS syntax via Node stripTypeScriptTypes
+   │           (automatic syntax-repair retry on SyntaxError)
+   │
+   ├──► 3. (If --run) runTestsInDocker()           [src/testing/test-runner.ts]
+   │       ├── Never runs AI-generated code on host!
+   │       ├── docker run --rm --network none --cpus 1 --memory 512m --pids-limit 128
+   │       │   --cap-drop ALL -v repo:/workspace:ro -v stageDir:/carrot-stage:ro
+   │       └── Executes via pure-Node ESM loader + Vitest compatibility shim
+   │           (stripTypeScriptTypes + node:test) so Windows hosts run inside node:22-alpine without native bindings
+   │
+   ├──► 4. parseVitestOutput() + diagnoseTestFailure()
+   │       └── On failure: regenerateImprovedTest() and re-run up to maxRepairAttempts
+   │
+   └──► 5. (If --mutate && tests pass) evaluateMutationTesting()
+           └── Injects deterministic mutants (===, >=, &&, return true/false) via /carrot-stage/overlay
+               and computes mutationScore (killed / totalMutants)
+```
+
+### Modules & Responsibilities
+- **`src/testing/test-generator.ts`**: `findCoverageGaps`, `analyzeRepositoryCoverageGaps`, `validateTestCodeSyntax` (using Node's `stripTypeScriptTypes`), `extractGeneratedTestCode`, `generateTestsForFile`, `regenerateImprovedTest`, `computeImportSpecifier`, `resolveDefaultTestPath`.
+- **`src/testing/docker-vitest-shim.ts`**: `getDockerRunnerBundle` — generates the self-contained pure-Node ESM runner (`register.mjs`, `loader.mjs`, `vitest-shim.mjs`, `run.mjs`) mounted at `/carrot-stage/runner` so Vitest-style TypeScript tests execute cleanly inside `node:22-alpine` with `--network none` and zero native host/container binary conflicts.
+- **`src/testing/test-runner.ts`**: `checkDockerAvailability`, `buildDockerRunArgs`, `runTestsInDocker` (strict container isolation with `--network none`, CPU/memory/PID caps, dropped capabilities, and read-only `/workspace` + `/carrot-stage` mounts).
+- **`src/testing/test-evaluator.ts`**: `parseVitestOutput`, `diagnoseTestFailure`, `generateCodeMutants`, `evaluateMutationTesting`, and `runAutonomousTestEngineer`.
+- **`src/cli/index.ts`**: Wired `carrot test` supporting `--file`, `--diff`, `--all`, `--gaps-only` (zero-LLM local gap audit), `--limit`, `--write`, `--out`, `--run`, `--mutate`, `--coverage`, `--format`, failure `Diagnosis` summary output, and shared provider/model resolution.
+
+### Tests
+- `tests/testing/test-generator.test.ts` (7 tests)
+- `tests/testing/test-runner.test.ts` (5 tests)
+- `tests/testing/test-evaluator.test.ts` (5 tests)
+- Extended `tests/cli/cli.test.ts` (24 tests) and `tests/simulation/edge-cases.test.ts` (13 tests)
+
+---
+
 ## Upcoming Phases (Pending)
 
-- **Phase 7 — Autonomous Test Engineer** (`src/testing/`)
 - **Phase 8 — Hardening and Release**

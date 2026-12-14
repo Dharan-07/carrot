@@ -97,9 +97,10 @@ export async function buildReviewContext(
     const available = await retriever.isModelAvailable();
 
     if (available) {
-      const candidateFiles = options.repositoryFiles.filter(
-        (f) => !targetSet.has(f.path)
-      );
+      const candidateFiles = options.repositoryFiles.filter((f) => {
+        const norm = f.path.replaceAll("\\", "/").replace(/^\.\//, "");
+        return !targetSet.has(norm);
+      });
       if (candidateFiles.length > 0) {
         const chunks = chunkRepositoryFiles(
           candidateFiles,

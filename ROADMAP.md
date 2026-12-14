@@ -127,16 +127,18 @@
 
 **Objective:** Allow Carrot to generate and validate tests.
 
-- [ ] Analyze existing test files.
-- [ ] Identify untested functions.
-- [ ] Generate unit tests.
-- [ ] Validate generated test syntax.
-- [ ] Execute tests in Docker isolation.
-- [ ] Collect test output.
-- [ ] Diagnose failed tests.
-- [ ] Generate improved tests.
-- [ ] Measure coverage.
-- [ ] Explore mutation testing.
+- [x] Analyze existing test files.
+- [x] Identify untested functions.
+- [x] Generate unit tests.
+- [x] Validate generated test syntax.
+- [x] Execute tests in Docker isolation.
+- [x] Collect test output.
+- [x] Diagnose failed tests.
+- [x] Generate improved tests.
+- [x] Measure coverage.
+- [x] Explore mutation testing.
+
+**Status:** Completed.
 
 ---
 

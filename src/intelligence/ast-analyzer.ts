@@ -430,12 +430,19 @@ function extractClassMethods(
         "set"
       ]);
       let nameIdx = i;
+      let isNonPublic = false;
       while (
         nameIdx < closeBraceIdx &&
         tokens[nameIdx].type === "word" &&
         modifiers.has(tokens[nameIdx].value) &&
         tokens[nonNewlineIndex(tokens, nameIdx + 1)]?.type === "word"
       ) {
+        if (
+          tokens[nameIdx].value === "private" ||
+          tokens[nameIdx].value === "protected"
+        ) {
+          isNonPublic = true;
+        }
         nameIdx = nonNewlineIndex(tokens, nameIdx + 1);
       }
 
@@ -467,7 +474,8 @@ function extractClassMethods(
             kind: "method",
             startLine: tok.line,
             endLine: tokens[endBrace].line,
-            exported: exportedClass,
+            exported:
+              exportedClass && !isNonPublic && nameTok.value !== "constructor",
             parent: className
           });
           i = endBrace + 1;
@@ -810,16 +818,33 @@ export function analyzeSourceAst(
       if (nameTok?.type === "word") {
         let scan = nameIdx + 1;
         let foundArrowOrFn = false;
-        while (
-          scan < tokens.length &&
-          tokens[scan].value !== ";" &&
-          !(tokens[scan].value === "{" && !foundArrowOrFn)
-        ) {
-          if (
-            tokens[scan].value === "=>" ||
-            tokens[scan].value === "function"
-          ) {
+        let seenEquals = false;
+        let seenParamListAfterEquals = false;
+
+        while (scan < tokens.length && tokens[scan].value !== ";") {
+          const val = tokens[scan].value;
+          if (val === "=" && !seenEquals) {
+            seenEquals = true;
+            scan++;
+            continue;
+          }
+          if (val === "=>" || val === "function") {
             foundArrowOrFn = true;
+            break;
+          }
+          if (val === "(") {
+            if (seenEquals) {
+              seenParamListAfterEquals = true;
+            }
+            scan = findMatchingDelimiter(tokens, scan, "(", ")") + 1;
+            continue;
+          }
+          if (val === "{") {
+            // Skip type-annotation `{ ... }` before `=` or return-type `{ ... }` after `(...):`
+            if (!seenEquals || seenParamListAfterEquals) {
+              scan = findMatchingDelimiter(tokens, scan, "{", "}") + 1;
+              continue;
+            }
             break;
           }
           scan++;

@@ -63,6 +63,8 @@ export interface OllamaRequestBase {
   stream?: boolean;
   onToken?: (token: string) => void;
   numCtx?: number;
+  numPredict?: number;
+  repeatPenalty?: number;
   temperature?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -175,6 +177,8 @@ export class OllamaClient {
       stream: request.stream,
       onToken: request.onToken,
       numCtx: request.maxContextTokens,
+      numPredict: request.maxOutputTokens ?? 2048,
+      repeatPenalty: 1.15,
       temperature: request.temperature,
       timeoutMs: request.timeoutMs,
       signal: request.signal
@@ -277,6 +281,12 @@ export class OllamaClient {
       stream,
       options: {
         num_ctx: numCtx,
+        ...(options.numPredict !== undefined
+          ? { num_predict: options.numPredict }
+          : {}),
+        ...(options.repeatPenalty !== undefined
+          ? { repeat_penalty: options.repeatPenalty }
+          : {}),
         ...(options.temperature !== undefined
           ? { temperature: options.temperature }
           : {})
@@ -311,6 +321,12 @@ export class OllamaClient {
       stream,
       options: {
         num_ctx: numCtx,
+        ...(options.numPredict !== undefined
+          ? { num_predict: options.numPredict }
+          : {}),
+        ...(options.repeatPenalty !== undefined
+          ? { repeat_penalty: options.repeatPenalty }
+          : {}),
         ...(options.temperature !== undefined
           ? { temperature: options.temperature }
           : {})

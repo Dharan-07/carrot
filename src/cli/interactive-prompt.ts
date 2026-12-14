@@ -141,7 +141,7 @@ function normalizeModelId(id: string): string {
 }
 
 const NON_TEXT_CHAT_MODEL_PATTERN =
-  /(?:^|[-_/])(tts|image|imagen|veo|embed|embedding|whisper|dall-e|moderation|audio|realtime|aqa)(?:$|[-_/])/i;
+  /(?:^|[-_/])(tts|image|imagen|veo|embed|embedding|whisper|dall-e|moderation|audio|realtime|aqa|banana)(?:$|[-_/])/i;
 
 function isTextChatModel(id: string): boolean {
   return !NON_TEXT_CHAT_MODEL_PATTERN.test(id);
@@ -226,7 +226,7 @@ export async function selectMenuOption(
     };
 
     const onKeypress = (str: string, key: Key): void => {
-      if (key?.ctrl && key.name === "c") {
+      if ((key?.ctrl && key.name === "c") || key?.name === "escape") {
         cleanup();
         reject(new Error("Selection cancelled."));
         return;
@@ -412,7 +412,9 @@ export async function promptProviderSelection(
       input.model ?? env.CARROT_MODEL ?? env.OLLAMA_MODEL ?? saved.ollamaModel;
 
     if (!model) {
-      const installed = await listOllamaModels().catch(() => []);
+      const installed = (await listOllamaModels().catch(() => [])).filter((m) =>
+        isTextChatModel(m)
+      );
       if (installed.length > 0) {
         const modelChoices = ["Auto-select best installed", ...installed];
         const modelIdx = await select("Select Ollama model:", modelChoices);

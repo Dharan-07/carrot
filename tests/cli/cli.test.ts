@@ -2,7 +2,8 @@ import { describe, it, expect, vi } from "vitest";
 import { resolve } from "node:path";
 import {
   createCliProgram,
-  resolveReviewMode
+  resolveReviewMode,
+  resolveTestTargetMode
 } from "../../src/cli/index.js";
 import {
   detectApiPresetFromKey,
@@ -376,6 +377,8 @@ describe("promptProviderSelection", () => {
       .mockResolvedValue([
         "models/gemini-2.5-flash-preview-tts",
         "models/gemini-2.5-flash-image",
+        "models/nano-banana-pro-preview",
+        "models/gemini-nano-banana-2.1",
         "models/text-embedding-004",
         "models/gemini-2.5-pro",
         "models/gemini-flash-latest"
@@ -487,7 +490,11 @@ describe("promptProviderSelection", () => {
       {
         select,
         log: vi.fn(),
-        listOllamaModels: async () => ["qwen2.5-coder:3b", "qwen2.5-coder:7b"]
+        listOllamaModels: async () => [
+          "qwen2.5-coder:3b",
+          "nomic-embed-text:latest",
+          "qwen2.5-coder:7b"
+        ]
       }
     );
 
@@ -570,8 +577,7 @@ describe("carrot config commands", () => {
     expect(saveConfig).toHaveBeenCalledWith({
       defaultProvider: "api",
       apiKey: "AIzaSyD-secret-9999",
-      apiBaseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
-      apiModel: "gemini-flash-lite-latest"
+      apiBaseUrl: "https://generativelanguage.googleapis.com/v1beta/openai"
     });
 
     await program.parseAsync(["node", "carrot", "config", "show"]);
@@ -580,5 +586,358 @@ describe("carrot config commands", () => {
 
     await program.parseAsync(["node", "carrot", "config", "reset"]);
     expect(clearConfig).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("carrot test command", () => {
+  it("generates tests for --file and writes output when --write is set", async () => {
+    const logs: string[] = [];
+    const writeOutputFile = vi.fn().mockResolvedValue(undefined);
+    const runTestEngineer = vi.fn().mockResolvedValue({
+      targetFile: "src/math.ts",
+      outputTestPath: "tests/math.test.ts",
+      testCode: 'import { it, expect } from "vitest";\nit("ok", () => expect(1).toBe(1));\n',
+      coveredSymbols: ["add"],
+      gaps: {
+        targetFile: "src/math.ts",
+        exportedSymbols: [{ name: "add", kind: "function", startLine: 1, endLine: 1, exported: true }],
+        testedSymbols: [],
+        untestedSymbols: [{ name: "add", kind: "function", startLine: 1, endLine: 1, exported: true }],
+        relatedTestFiles: []
+      },
+      executed: false,
+      attempts: 0,
+      provider: "ollama",
+      model: "qwen2.5-coder:3b",
+      durationMs: 120
+    });
+
+    const program = createCliProgram({
+      readSourceFile: async () => "export function add(a: number, b: number) { return a + b; }",
+      resolveProvider: async () => ({
+        name: "ollama",
+        checkAvailability: vi.fn(),
+        selectModel: vi.fn().mockResolvedValue("qwen2.5-coder:3b"),
+        complete: vi.fn()
+      }),
+      runTestEngineer,
+      writeOutputFile,
+      log: (msg) => logs.push(msg),
+      error: vi.fn(),
+      setExitCode: vi.fn()
+    });
+
+    await program.parseAsync([
+      "node",
+      "carrot",
+      "test",
+      "--file",
+      "src/math.ts",
+      "--provider",
+      "ollama",
+      "--write"
+    ]);
+
+    expect(runTestEngineer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        targetFile: expect.objectContaining({ path: "src/math.ts" }),
+        runInDocker: false
+      })
+    );
+    expect(writeOutputFile).toHaveBeenCalledWith(
+      resolve(process.cwd(), "tests/math.test.ts"),
+      expect.stringContaining("expect(1).toBe(1)")
+    );
+    expect(logs.some((l) => l.includes("Carrot Autonomous Test Engineer"))).toBe(true);
+  });
+
+  it("writes to *.generated.test.ts instead of overwriting existing tests unless --force is passed", async () => {
+    const writeOutputFile = vi.fn().mockResolvedValue(undefined);
+    const runTestEngineer = vi.fn().mockImplementation(async (opts) => ({
+      targetFile: opts.targetFile.path,
+      outputTestPath: opts.outputTestPath ?? "tests/covered.test.ts",
+      testCode: 'import { it, expect } from "vitest";\nit("gap", () => expect(1).toBe(1));\n',
+      coveredSymbols: ["missingFn"],
+      gaps: {
+        targetFile: opts.targetFile.path,
+        exportedSymbols: [],
+        testedSymbols: [],
+        untestedSymbols: [],
+        relatedTestFiles: ["tests/covered.test.ts"]
+      },
+      executed: false,
+      attempts: 0,
+      provider: "ollama",
+      model: "qwen2.5-coder:3b",
+      durationMs: 5
+    }));
+
+    const scanRepo = async () => ({
+      rootPath: "/repo",
+      files: [
+        {
+          path: "src/covered.ts",
+          content: "export function ok() { return 1; }\nexport function missingFn() { return 2; }"
+        },
+        {
+          path: "tests/covered.test.ts",
+          content: 'import { ok } from "../src/covered.js";\nit("ok", () => expect(ok()).toBe(1));'
+        }
+      ]
+    });
+
+    const program = createCliProgram({
+      scanRepo,
+      resolveProvider: async () => ({
+        name: "ollama",
+        checkAvailability: vi.fn(),
+        selectModel: vi.fn().mockResolvedValue("qwen2.5-coder:3b"),
+        complete: vi.fn()
+      }),
+      runTestEngineer,
+      writeOutputFile,
+      isInteractive: false,
+      log: vi.fn(),
+      error: vi.fn(),
+      setExitCode: vi.fn()
+    });
+
+    await program.parseAsync([
+      "node",
+      "carrot",
+      "test",
+      "--all",
+      "--write",
+      "--provider",
+      "ollama"
+    ]);
+
+    expect(runTestEngineer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        outputTestPath: "tests/covered.generated.test.ts"
+      })
+    );
+    expect(writeOutputFile).toHaveBeenCalledWith(
+      resolve("/repo", "tests/covered.generated.test.ts"),
+      expect.any(String)
+    );
+
+    await program.parseAsync([
+      "node",
+      "carrot",
+      "test",
+      "--all",
+      "--write",
+      "--force",
+      "--provider",
+      "ollama"
+    ]);
+
+    expect(writeOutputFile).toHaveBeenLastCalledWith(
+      resolve("/repo", "tests/covered.test.ts"),
+      expect.any(String)
+    );
+  });
+
+  it("supports --all --gaps-only with zero AI calls and validates target modes", async () => {
+    expect(() => resolveTestTargetMode({})).toThrow("Specify a test target");
+    expect(() => resolveTestTargetMode({ file: "a.ts", diff: true })).toThrow(
+      "Use only one target flag"
+    );
+
+    const logs: string[] = [];
+    const resolveProvider = vi.fn();
+    const runTestEngineer = vi.fn();
+
+    const program = createCliProgram({
+      scanRepo: async () => ({
+        rootPath: "/repo",
+        files: [
+          { path: "src/covered.ts", content: "export function ok() { return 1; }" },
+          {
+            path: "src/uncovered.ts",
+            content:
+              "export function missingA() { return 1; }\nexport function missingB() { return 2; }"
+          },
+          {
+            path: "tests/covered.test.ts",
+            content: 'import { ok } from "../src/covered.js";\nit("ok", () => expect(ok()).toBe(1));'
+          }
+        ]
+      }),
+      resolveProvider,
+      runTestEngineer,
+      log: (msg) => logs.push(msg),
+      error: vi.fn(),
+      setExitCode: vi.fn()
+    });
+
+    await program.parseAsync(["node", "carrot", "test", "--all", "--gaps-only"]);
+
+    expect(resolveProvider).not.toHaveBeenCalled();
+    expect(runTestEngineer).not.toHaveBeenCalled();
+    expect(logs.some((l) => l.includes("With Gaps  : 1 file(s)"))).toBe(true);
+    expect(
+      logs.some((l) =>
+        l.includes("src/uncovered.ts (2/2 untested): missingA, missingB")
+      )
+    ).toBe(true);
+  });
+
+  it("supports --diff and --all --limit N generation and rejects invalid flag combinations", async () => {
+    const runTestEngineer = vi.fn().mockImplementation(async (opts) => ({
+      targetFile: opts.targetFile.path,
+      outputTestPath: `tests/${opts.targetFile.path.replace(/^src\//, "").replace(/\.ts$/, ".test.ts")}`,
+      testCode: 'import { it, expect } from "vitest";\nit("ok", () => expect(1).toBe(1));\n',
+      coveredSymbols: [],
+      gaps: {
+        targetFile: opts.targetFile.path,
+        exportedSymbols: [],
+        testedSymbols: [],
+        untestedSymbols: [],
+        relatedTestFiles: []
+      },
+      executed: false,
+      attempts: 0,
+      provider: "ollama",
+      model: "qwen2.5-coder:3b",
+      durationMs: 10
+    }));
+
+    const scanRepo = vi.fn().mockResolvedValue({
+      rootPath: "/repo",
+      files: [
+        { path: "src/one.ts", content: "export function one() { return 1; }" },
+        { path: "src/two.ts", content: "export function two() { return 2; }" }
+      ]
+    });
+
+    const program = createCliProgram({
+      scanRepo,
+      collectChanges: async () => ({
+        stagedDiff: "",
+        unstagedDiff: "diff --git a/src/two.ts b/src/two.ts\n+++ b/src/two.ts\n+export function two() { return 2; }",
+        untrackedFiles: []
+      }),
+      resolveProvider: async () => ({
+        name: "ollama",
+        checkAvailability: vi.fn(),
+        selectModel: vi.fn().mockResolvedValue("qwen2.5-coder:3b"),
+        complete: vi.fn()
+      }),
+      runTestEngineer,
+      writeOutputFile: vi.fn(),
+      log: vi.fn(),
+      error: vi.fn(),
+      setExitCode: vi.fn()
+    });
+
+    await program.parseAsync([
+      "node",
+      "carrot",
+      "test",
+      "--diff",
+      "--provider",
+      "ollama",
+      "--write"
+    ]);
+    expect(runTestEngineer).toHaveBeenCalledTimes(1);
+    expect(runTestEngineer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        targetFile: expect.objectContaining({ path: "src/two.ts" })
+      })
+    );
+
+    runTestEngineer.mockClear();
+    await program.parseAsync([
+      "node",
+      "carrot",
+      "test",
+      "--all",
+      "--limit",
+      "1",
+      "--provider",
+      "ollama"
+    ]);
+    expect(runTestEngineer).toHaveBeenCalledTimes(1);
+
+    // --limit all processes all candidate files and continues if one fails
+    runTestEngineer.mockReset();
+    runTestEngineer
+      .mockRejectedValueOnce(new Error("Rate limit on first file"))
+      .mockResolvedValueOnce({
+        targetFile: "src/two.ts",
+        outputTestPath: "tests/two.test.ts",
+        testCode: 'import { it, expect } from "vitest";\nit("ok", () => expect(1).toBe(1));\n',
+        coveredSymbols: ["two"],
+        gaps: {
+          targetFile: "src/two.ts",
+          exportedSymbols: [],
+          testedSymbols: [],
+          untestedSymbols: [],
+          relatedTestFiles: []
+        },
+        executed: false,
+        attempts: 0,
+        provider: "ollama",
+        model: "qwen2.5-coder:3b",
+        durationMs: 10
+      });
+
+    const partialLogs: string[] = [];
+    const partialErrors: string[] = [];
+    let partialExit = 0;
+    const partialProgram = createCliProgram({
+      scanRepo,
+      resolveProvider: async () => ({
+        name: "ollama",
+        checkAvailability: vi.fn(),
+        selectModel: vi.fn().mockResolvedValue("qwen2.5-coder:3b"),
+        complete: vi.fn()
+      }),
+      runTestEngineer,
+      writeOutputFile: vi.fn(),
+      log: (m) => partialLogs.push(m),
+      error: (m) => partialErrors.push(m),
+      setExitCode: (c) => {
+        partialExit = c;
+      }
+    });
+
+    await partialProgram.parseAsync([
+      "node",
+      "carrot",
+      "test",
+      "--all",
+      "--limit",
+      "all",
+      "--provider",
+      "ollama",
+      "--write"
+    ]);
+    expect(runTestEngineer).toHaveBeenCalledTimes(2);
+    expect(partialExit).toBe(1);
+    expect(partialErrors[0]).toContain("Rate limit on first file");
+    expect(partialLogs.some((l) => l.includes("src/two.ts"))).toBe(true);
+
+    const errors: string[] = [];
+    let exitCode = 0;
+    const errProgram = createCliProgram({
+      log: vi.fn(),
+      error: (m) => errors.push(m),
+      setExitCode: (c) => {
+        exitCode = c;
+      }
+    });
+    await errProgram.parseAsync([
+      "node",
+      "carrot",
+      "test",
+      "--all",
+      "--out",
+      "tests/single.test.ts"
+    ]);
+    expect(exitCode).toBe(1);
+    expect(errors[0]).toContain("Cannot use --out with --diff or --all");
   });
 });

@@ -76,6 +76,15 @@ export function extractFilesFromDiff(diffText: string): string[] {
       continue;
     }
 
+    if (line.startsWith("rename to ")) {
+      const path = line.slice("rename to ".length).trim();
+      if (path) {
+        files.add(path);
+      }
+      pendingMinusFile = null;
+      continue;
+    }
+
     if (line.startsWith("diff --git a/")) {
       pendingMinusFile = null;
       const match = line.match(/^diff --git a\/(.+?) b\/(.+)$/);
@@ -102,8 +111,21 @@ function splitUnifiedDiffSections(
     return [];
   }
 
-  const rawParts = diffText.split(/(?=^diff --git )/m).filter((p) => p.trim());
+  const rawParts = diffText
+    .split(/(?=^diff --git )/m)
+    .filter((p) => p.trim())
+    .filter(
+      (p) =>
+        !p.includes("GIT binary patch") &&
+        !/^Binary files .+ differ$/m.test(p)
+    );
   if (rawParts.length === 0) {
+    if (
+      diffText.includes("GIT binary patch") ||
+      /^Binary files .+ differ$/m.test(diffText)
+    ) {
+      return [];
+    }
     return [
       {
         label: sectionLabel,
@@ -221,7 +243,16 @@ export function buildDiffReviewBatches(
     return [];
   }
 
-  const combinedDiff = sections.join("\n");
+  const diffSections = [
+    ...splitUnifiedDiffSections(changes.stagedDiff, "STAGED GIT DIFF"),
+    ...splitUnifiedDiffSections(changes.unstagedDiff, "UNSTAGED GIT DIFF")
+  ];
+
+  if (diffSections.length === 0 && changes.untrackedFiles.length === 0) {
+    return [];
+  }
+
+  const combinedDiff = diffSections.map((s) => s.text).join("\n");
   const untrackedSections = changes.untrackedFiles.map(formatSourceFileSection);
   const fullDiffPrompt =
     "Review the following Git changes and untracked files:\n\n" +
@@ -239,10 +270,6 @@ export function buildDiffReviewBatches(
   }
 
   const batches: ReviewBatch[] = [];
-  const diffSections = [
-    ...splitUnifiedDiffSections(changes.stagedDiff, "STAGED GIT DIFF"),
-    ...splitUnifiedDiffSections(changes.unstagedDiff, "UNSTAGED GIT DIFF")
-  ];
 
   if (diffSections.length > 0) {
     let currentTexts: string[] = [];

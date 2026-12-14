@@ -100,7 +100,9 @@ export async function fetchWithTimeout(
         const errorText = await response.text().catch(() => "");
         const isHardQuotaLimit =
           response.status === 429 &&
-          /RESOURCE_EXHAUSTED|quota|billing/i.test(errorText);
+          /insufficient_quota|exceeded your current quota|billing|RESOURCE_EXHAUSTED/i.test(
+            errorText
+          );
 
         if (
           TRANSIENT_STATUS_CODES.has(response.status) &&
@@ -167,14 +169,23 @@ export async function fetchWithTimeout(
  */
 export async function readLineStream(
   body: ReadableStream<Uint8Array>,
-  onLine: (line: string) => void
+  onLine: (line: string) => void,
+  signal?: AbortSignal
 ): Promise<void> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
 
+  const onAbort = (): void => {
+    void reader.cancel().catch(() => {});
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
+
   try {
     while (true) {
+      if (signal?.aborted) {
+        throw new Error("Stream aborted");
+      }
       const { done, value } = await reader.read();
       if (done) {
         break;
@@ -194,6 +205,7 @@ export async function readLineStream(
       onLine(buffer);
     }
   } finally {
+    signal?.removeEventListener("abort", onAbort);
     reader.releaseLock();
   }
 }

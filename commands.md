@@ -51,13 +51,52 @@ npx tsx src/cli/index.ts review --all --format json --out report.json
 
 # Use a third-party API (e.g. Gemini, OpenAI, Groq, OpenRouter)
 $env:CARROT_API_KEY="your-key"
-npx tsx src/cli/index.ts review --diff --provider api --model gemini-3.8-flash
+npx tsx src/cli/index.ts review --diff --provider api --model gemini-flash-lite-latest
 
 # Only collect changes/files without invoking any LLM
 npx tsx src/cli/index.ts review --diff --collect-only
 
 # Target another repository (relative or absolute path)
 npx tsx src/cli/index.ts review --diff --path ../other-repo
+```
+
+### `carrot test`
+
+Analyzes untested exported symbols (`--file`, `--diff`, or `--all`), generates Vitest unit tests, validates TypeScript syntax, and optionally executes & repairs tests inside an isolated Docker container (`--network none`, read-only repo mount).
+
+| Option | Alias | Description | Default |
+|---|---|---|---|
+| `--file <path>` | `-f` | Target a single source file | — |
+| `--diff` | — | Generate tests for changed/untracked Git files with gaps | — |
+| `--all` | — | Analyze or generate tests across repository source files | — |
+| `--gaps-only` | — | Only report untested exports (0 AI calls, 0 Docker runs) | `false` |
+| `--limit <count>` | — | Max files to generate in `--diff` / `--all` mode (`number` or `all`) | `5` (for `--all`) |
+| `--path <directory>` | `-p` | Target repository directory | Current working directory (`process.cwd()`) |
+| `--write` | — | Write generated test file(s) to disk | `false` |
+| `--out <file>` | `-o` | Custom output test file path (`--file` mode only) | `tests/<relative-path>.test.ts` |
+| `--run` | — | Execute generated tests inside an isolated Docker container | `false` |
+| `--mutate` | — | Run mutation testing inside Docker (requires `--run`) | `false` |
+| `--coverage` | — | Collect Vitest coverage inside Docker (requires `--run`) | `false` |
+| `--format <format>` | — | Output format: `terminal` or `json` | `terminal` |
+
+*(Also accepts all AI provider flags from `carrot review`: `--provider`, `-m/--model`, `--api-key`, `--api-base-url`, `--num-ctx`, `--timeout`, `--choose-model`.)*
+
+```powershell
+# Scan entire repo locally for untested exports (0 AI/Docker load)
+carrot test --all --gaps-only
+
+# Generate and write unit tests only for uncommitted Git changes
+carrot test --diff --write
+
+# Generate and syntax-check unit tests for a single file
+carrot test --file src/utils/safe-file-reader.ts --write
+
+# Generate tests across ALL untested files in the repo (or cap with --limit 3)
+carrot test --all --limit all --write
+carrot test --all --limit all --run --write
+
+# Execute in Docker isolation, auto-repair failures, and run mutation checks
+carrot test --file src/utils/safe-file-reader.ts --run --mutate --coverage
 ```
 
 > **PowerShell tip:** When running via `npm run carrot`, PowerShell consumes `--` before forwarding arguments. Use `--%` so flags reach the CLI:
@@ -72,14 +111,20 @@ npx tsx src/cli/index.ts review --diff --path ../other-repo
 
 Save your API key, endpoint, default provider, or model once in `~/.carrot/config.json` so you don't need to re-enter them in every terminal session.
 
+| Subcommand | Options / Purpose |
+|---|---|
+| `carrot config set` | `--provider`, `--api-key`, `--api-base-url`, `--api-model`, `--ollama-model`, `--ollama-base-url`, `--num-ctx` |
+| `carrot config show` | Show saved configuration (`apiKey` is masked) |
+| `carrot config reset` | Delete `~/.carrot/config.json` |
+
 ```powershell
 # Save API key once (auto-detects Gemini/Groq/OpenRouter/OpenAI endpoint & default model)
 carrot config set --api-key "YOUR_KEY"
 
 # Or override endpoint and model explicitly
-carrot config set --api-key "YOUR_KEY" --api-base-url "https://generativelanguage.googleapis.com/v1beta/openai" --api-model "gemini-3.5-flash-lite"
+carrot config set --api-key "YOUR_KEY" --api-base-url "https://generativelanguage.googleapis.com/v1beta/openai" --api-model "gemini-flash-lite-latest"
 
-# Optional: also make API your default (skips the 1. API / 2. Ollama prompt)
+# Optional: also make API your default (skips the API / Ollama arrow-key prompt)
 carrot config set --provider api
 
 # View saved settings (API key is masked)
@@ -125,4 +170,4 @@ npx tsc --noEmit
 
 ## 5. Planned Commands (Upcoming Phases)
 
-- `carrot test --file <path>` — autonomous test generation & Docker execution (Phase 7)
+- Phase 8 — Hardening, project-level `.carrotrc.json`, and npm release packaging

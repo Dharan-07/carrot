@@ -1,11 +1,16 @@
 #!/usr/bin/env node
 
 import { realpathSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { dirname, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Command } from "commander";
-import type { ProviderMode } from "../ai/provider-factory.js";
+import type { LLMProvider } from "../ai/llm-provider.js";
+import {
+  resolveLLMProvider,
+  type ProviderFactoryOptions,
+  type ProviderMode
+} from "../ai/provider-factory.js";
 import {
   clearCarrotConfig,
   getDefaultConfigPath,
@@ -18,8 +23,24 @@ import {
   orchestrateReview,
   type ReviewMode
 } from "../core/review-orchestrator.js";
+import { extractFilesFromDiff } from "../ai/prompts/review-prompt.js";
+import { collectGitChanges } from "../git/change-collector.js";
+import { detectAstLanguage } from "../intelligence/ast-analyzer.js";
 import { formatJsonReport } from "../output/json-reporter.js";
 import { formatTerminalReport } from "../output/terminal-reporter.js";
+import { discoverRepositoryRoot, scanRepository } from "../repository/repository-scanner.js";
+import {
+  runAutonomousTestEngineer,
+  type AutonomousTestOptions,
+  type AutonomousTestReport
+} from "../testing/test-evaluator.js";
+import {
+  analyzeRepositoryCoverageGaps,
+  isTestFilePath,
+  resolveDefaultTestPath,
+  type CoverageGapAnalysis
+} from "../testing/test-generator.js";
+import { isInsideDirectory, readSafeSourceFile } from "../utils/safe-file-reader.js";
 import {
   detectApiPresetFromKey,
   inferProviderFromModel,
@@ -48,6 +69,31 @@ export interface ReviewCommandOptions {
   embeddings?: boolean;
 }
 
+export interface TestCommandOptions {
+  file?: string;
+  diff?: boolean;
+  all?: boolean;
+  gapsOnly?: boolean;
+  limit?: string;
+  path?: string;
+  provider?: string;
+  model?: string;
+  apiKey?: string;
+  apiBaseUrl?: string;
+  numCtx?: string;
+  timeout?: string;
+  out?: string;
+  write?: boolean;
+  force?: boolean;
+  run?: boolean;
+  mutate?: boolean;
+  coverage?: boolean;
+  format?: string;
+  chooseModel?: boolean;
+}
+
+export type TestTargetMode = "file" | "diff" | "all";
+
 export interface ConfigSetCommandOptions {
   provider?: string;
   apiKey?: string;
@@ -60,7 +106,14 @@ export interface ConfigSetCommandOptions {
 
 export interface CliDependencies {
   orchestrate?: typeof orchestrateReview;
+  collectChanges?: typeof collectGitChanges;
+  scanRepo?: typeof scanRepository;
+  runTestEngineer?: (
+    options: AutonomousTestOptions
+  ) => Promise<AutonomousTestReport>;
+  resolveProvider?: (options?: ProviderFactoryOptions) => Promise<LLMProvider>;
   writeOutputFile?: (path: string, content: string) => Promise<void>;
+  readSourceFile?: (path: string) => Promise<string>;
   promptProvider?: (input: PromptSelectionInput) => Promise<PromptSelectionResult>;
   loadConfig?: () => Promise<CarrotConfig>;
   saveConfig?: (updates: Partial<CarrotConfig>) => Promise<CarrotConfig>;
@@ -94,6 +147,24 @@ export function resolveReviewMode(options: ReviewCommandOptions): ReviewMode {
     throw new Error("Specify a review mode: --diff or --all.");
   }
 
+  return options.diff ? "diff" : "all";
+}
+
+export function resolveTestTargetMode(
+  options: Pick<TestCommandOptions, "file" | "diff" | "all">
+): TestTargetMode {
+  const count =
+    (options.file ? 1 : 0) + (options.diff ? 1 : 0) + (options.all ? 1 : 0);
+
+  if (count === 0) {
+    throw new Error("Specify a test target: --file <path>, --diff, or --all.");
+  }
+  if (count > 1) {
+    throw new Error("Use only one target flag: --file, --diff, or --all.");
+  }
+  if (options.file) {
+    return "file";
+  }
   return options.diff ? "diff" : "all";
 }
 
@@ -132,6 +203,25 @@ export function parsePositiveIntOption(
   return parsed;
 }
 
+async function resolveNonClobberingTestPath(
+  repoRoot: string,
+  targetFilePath: string,
+  existingTestPaths: Set<string>,
+  force?: boolean
+): Promise<string | undefined> {
+  if (force) {
+    return undefined;
+  }
+  const defaultPath = resolveDefaultTestPath(targetFilePath);
+  const exists =
+    existingTestPaths.has(defaultPath) ||
+    Boolean(await stat(resolve(repoRoot, defaultPath)).catch(() => null));
+  if (!exists) {
+    return undefined;
+  }
+  return defaultPath.replace(/\.test\.ts$/i, ".generated.test.ts");
+}
+
 /**
  * Builds the Commander CLI program with injectable dependencies for testing.
  */
@@ -140,11 +230,19 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
   const configPath = getDefaultConfigPath(env);
 
   const orchestrate = deps.orchestrate ?? orchestrateReview;
+  const collectChanges = deps.collectChanges ?? collectGitChanges;
+  const scanRepo = deps.scanRepo ?? scanRepository;
+  const runTestEngineer = deps.runTestEngineer ?? runAutonomousTestEngineer;
+  const resolveProvider = deps.resolveProvider ?? resolveLLMProvider;
   const writeOutputFile =
     deps.writeOutputFile ??
     (async (filePath: string, content: string) => {
+      await mkdir(dirname(filePath), { recursive: true });
       await writeFile(filePath, content, "utf8");
     });
+  const readSourceFile =
+    deps.readSourceFile ??
+    (async (filePath: string) => readFile(filePath, "utf8"));
   const loadConfig = deps.loadConfig ?? (() => loadCarrotConfig(configPath));
   const saveConfig =
     deps.saveConfig ??
@@ -171,6 +269,82 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
     .description("Local AI Code Reviewer & Autonomous Test Engineer")
     .version("1.0.0");
 
+  async function resolveCliProviderSettings(options: {
+    provider?: string;
+    model?: string;
+    apiKey?: string;
+    apiBaseUrl?: string;
+    numCtx?: string;
+    timeout?: string;
+    collectOnly?: boolean;
+    chooseModel?: boolean;
+  }) {
+    const savedConfig = await loadConfig();
+    const maxContextTokens =
+      parsePositiveIntOption(options.numCtx, "--num-ctx") ?? savedConfig.numCtx;
+    const timeoutMs = parsePositiveIntOption(options.timeout, "--timeout");
+
+    let provider: ProviderMode;
+    let model = options.model;
+    let apiKey =
+      options.apiKey ??
+      env.CARROT_API_KEY ??
+      env.OPENAI_API_KEY ??
+      savedConfig.apiKey;
+    let apiBaseUrl =
+      options.apiBaseUrl ??
+      env.CARROT_API_BASE_URL ??
+      env.OPENAI_BASE_URL ??
+      savedConfig.apiBaseUrl;
+
+    const explicitProvider =
+      options.provider ??
+      env.CARROT_PROVIDER ??
+      savedConfig.defaultProvider ??
+      inferProviderFromModel(options.model, Boolean(apiKey));
+
+    if (options.chooseModel && !options.collectOnly && isInteractive) {
+      const selected = await promptProvider({
+        model: options.model,
+        apiKey: options.apiKey,
+        apiBaseUrl: options.apiBaseUrl,
+        savedConfig: {
+          ...savedConfig,
+          apiModel: undefined,
+          ollamaModel: undefined
+        },
+        env
+      });
+      provider = selected.provider;
+      model = selected.model ?? model;
+      apiKey = selected.apiKey ?? apiKey;
+      apiBaseUrl = selected.apiBaseUrl ?? apiBaseUrl;
+    } else if (explicitProvider) {
+      provider = resolveProviderOption(explicitProvider);
+      model =
+        model ??
+        (provider === "ollama"
+          ? savedConfig.ollamaModel
+          : savedConfig.apiModel);
+    } else if (!options.collectOnly && isInteractive) {
+      const selected = await promptProvider({
+        model: options.model,
+        apiKey: options.apiKey,
+        apiBaseUrl: options.apiBaseUrl,
+        savedConfig,
+        env
+      });
+      provider = selected.provider;
+      model = selected.model ?? model;
+      apiKey = selected.apiKey ?? apiKey;
+      apiBaseUrl = selected.apiBaseUrl ?? apiBaseUrl;
+    } else {
+      provider = "auto";
+    }
+
+    return { provider, model, apiKey, apiBaseUrl, maxContextTokens, timeoutMs };
+  }
+
   program
     .command("review")
     .description("Review uncommitted Git changes or the full repository")
@@ -196,71 +370,15 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
       try {
         const mode = resolveReviewMode(options);
         const format = resolveOutputFormat(options.format);
-        const savedConfig = await loadConfig();
-        const maxContextTokens =
-          parsePositiveIntOption(options.numCtx, "--num-ctx") ??
-          savedConfig.numCtx;
-        const timeoutMs = parsePositiveIntOption(options.timeout, "--timeout");
         const repositoryPath = resolve(options.path ?? process.cwd());
-
-        let provider: ProviderMode;
-        let model = options.model;
-        let apiKey =
-          options.apiKey ??
-          env.CARROT_API_KEY ??
-          env.OPENAI_API_KEY ??
-          savedConfig.apiKey;
-        let apiBaseUrl =
-          options.apiBaseUrl ??
-          env.CARROT_API_BASE_URL ??
-          env.OPENAI_BASE_URL ??
-          savedConfig.apiBaseUrl;
-
-        const explicitProvider =
-          options.provider ??
-          env.CARROT_PROVIDER ??
-          savedConfig.defaultProvider ??
-          inferProviderFromModel(options.model, Boolean(apiKey));
-
-        if (options.chooseModel && !options.collectOnly && isInteractive) {
-          const selected = await promptProvider({
-            model: options.model,
-            apiKey: options.apiKey,
-            apiBaseUrl: options.apiBaseUrl,
-            savedConfig: {
-              ...savedConfig,
-              apiModel: undefined,
-              ollamaModel: undefined
-            },
-            env
-          });
-          provider = selected.provider;
-          model = selected.model ?? model;
-          apiKey = selected.apiKey ?? apiKey;
-          apiBaseUrl = selected.apiBaseUrl ?? apiBaseUrl;
-        } else if (explicitProvider) {
-          provider = resolveProviderOption(explicitProvider);
-          model =
-            model ??
-            (provider === "ollama"
-              ? savedConfig.ollamaModel
-              : savedConfig.apiModel);
-        } else if (!options.collectOnly && isInteractive) {
-          const selected = await promptProvider({
-            model: options.model,
-            apiKey: options.apiKey,
-            apiBaseUrl: options.apiBaseUrl,
-            savedConfig,
-            env
-          });
-          provider = selected.provider;
-          model = selected.model ?? model;
-          apiKey = selected.apiKey ?? apiKey;
-          apiBaseUrl = selected.apiBaseUrl ?? apiBaseUrl;
-        } else {
-          provider = "auto";
-          model = model ?? savedConfig.ollamaModel ?? savedConfig.apiModel;
-        }
+        const {
+          provider,
+          model,
+          apiKey,
+          apiBaseUrl,
+          maxContextTokens,
+          timeoutMs
+        } = await resolveCliProviderSettings(options);
 
         const result = await orchestrate({
           mode,
@@ -322,6 +440,355 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
       }
     });
 
+  program
+    .command("test")
+    .description("Analyze coverage gaps, generate unit tests, and optionally run in Docker")
+    .option("-f, --file <path>", "Target a single source file")
+    .option("--diff", "Generate tests for changed/untracked Git files")
+    .option("--all", "Analyze or generate tests across repository source files")
+    .option("--gaps-only", "Only report untested exported symbols (no AI or Docker calls)")
+    .option("--limit <count>", "Max files to generate in --diff/--all mode (number or 'all'; default 5 for --all)")
+    .option("-p, --path <directory>", "Target repository path", process.cwd())
+    .option(
+      "--provider <mode>",
+      "AI provider: auto, ollama, or api (prompts interactively when omitted)"
+    )
+    .option("-m, --model <name>", "Override model name")
+    .option("--api-key <key>", "API key for third-party API provider")
+    .option("--api-base-url <url>", "Base URL for third-party API")
+    .option("--num-ctx <tokens>", "Context window size in tokens")
+    .option("--timeout <ms>", "Request timeout in milliseconds")
+    .option("-o, --out <file>", "Output test file path (single --file mode only)")
+    .option("--write", "Write generated test file(s) to disk")
+    .option("--force", "Overwrite existing test files when used with --write")
+    .option("--run", "Execute generated tests inside an isolated Docker container")
+    .option("--mutate", "Run mutation evaluation inside Docker (requires --run)")
+    .option("--coverage", "Collect Vitest coverage inside Docker (requires --run)")
+    .option("--format <format>", "Output format: terminal or json", "terminal")
+    .option("--choose-model", "Re-open the interactive model selector")
+    .action(async (options: TestCommandOptions) => {
+      try {
+        const targetMode = resolveTestTargetMode(options);
+        const format = resolveOutputFormat(options.format);
+        const noLimit = options.limit?.trim().toLowerCase() === "all";
+        const limit = noLimit
+          ? undefined
+          : parsePositiveIntOption(options.limit, "--limit");
+
+        if ((options.mutate || options.coverage) && !options.run) {
+          throw new Error(
+            "--mutate and --coverage require --run (isolated Docker execution)."
+          );
+        }
+        if (options.gapsOnly && (options.run || options.write || options.out)) {
+          throw new Error(
+            "--gaps-only only reports coverage gaps and cannot be combined with --run, --write, or --out."
+          );
+        }
+        if (targetMode !== "file" && options.out) {
+          throw new Error(
+            "Cannot use --out with --diff or --all; use --write to save per-file tests."
+          );
+        }
+
+        const basePath = resolve(options.path ?? process.cwd());
+        let repoRoot = basePath;
+        let existingTestFiles: Array<{ path: string; content: string }> = [];
+        let targetFiles: Array<{ path: string; content: string }> = [];
+
+        if (targetMode === "file") {
+          const targetAbs = resolve(basePath, options.file!);
+          if (deps.readSourceFile) {
+            const rel = options.file!.replaceAll("\\", "/");
+            targetFiles = [{ path: rel, content: await readSourceFile(targetAbs) }];
+          } else {
+            const targetStat = await stat(targetAbs).catch(() => null);
+            if (targetStat?.isDirectory()) {
+              throw new Error(
+                `Target path is a directory, not a file: ${options.file}. Pass a source file path.`
+              );
+            }
+
+            repoRoot = await discoverRepositoryRoot(basePath);
+            const targetRel = relative(repoRoot, targetAbs).replaceAll("\\", "/");
+            const safeTarget = await readSafeSourceFile(repoRoot, targetRel);
+            if (!safeTarget) {
+              throw new Error(`Unable to safely read target file: ${options.file}`);
+            }
+            targetFiles = [safeTarget];
+
+            const scan = await scanRepo(repoRoot);
+            existingTestFiles = scan.files.filter((f) => isTestFilePath(f.path));
+          }
+        } else {
+          const scan = await scanRepo(basePath);
+          repoRoot = scan.rootPath;
+          existingTestFiles = scan.files.filter((f) => isTestFilePath(f.path));
+
+          if (targetMode === "diff") {
+            const changes = await collectChanges(repoRoot);
+            const changedPaths = new Set([
+              ...extractFilesFromDiff(changes.stagedDiff),
+              ...extractFilesFromDiff(changes.unstagedDiff),
+              ...changes.untrackedFiles.map((f) => f.path)
+            ]);
+            targetFiles = scan.files.filter(
+              (f) =>
+                changedPaths.has(f.path) &&
+                !isTestFilePath(f.path) &&
+                detectAstLanguage(f.path) !== "unsupported"
+            );
+          } else {
+            targetFiles = scan.files.filter(
+              (f) =>
+                !isTestFilePath(f.path) &&
+                detectAstLanguage(f.path) !== "unsupported"
+            );
+          }
+        }
+
+        const gapReports: CoverageGapAnalysis[] = analyzeRepositoryCoverageGaps(
+          targetFiles,
+          existingTestFiles
+        );
+
+        if (options.gapsOnly) {
+          const filesWithGaps = gapReports.filter(
+            (g) => g.untestedSymbols.length > 0
+          );
+          if (format === "json") {
+            log(
+              JSON.stringify(
+                {
+                  mode: targetMode,
+                  repositoryPath: repoRoot,
+                  totalFilesAnalyzed: gapReports.length,
+                  filesWithGaps: filesWithGaps.length,
+                  gaps: gapReports
+                },
+                null,
+                2
+              )
+            );
+            return;
+          }
+
+          log("========================================");
+          log(`Carrot Coverage Gap Report (${targetMode.toUpperCase()})`);
+          log("========================================");
+          log(`Repository : ${repoRoot}`);
+          log(`Analyzed   : ${gapReports.length} file(s)`);
+          log(`With Gaps  : ${filesWithGaps.length} file(s)`);
+          log("");
+          if (filesWithGaps.length === 0) {
+            log("All analyzed exported symbols are referenced in tests.");
+            return;
+          }
+          for (const gap of filesWithGaps) {
+            const names = gap.untestedSymbols.map((s) => s.name).join(", ");
+            log(
+              `- ${gap.targetFile} (${gap.untestedSymbols.length}/${gap.exportedSymbols.length} untested): ${names}`
+            );
+          }
+          return;
+        }
+
+        let filesToGenerate: Array<{ path: string; content: string }>;
+        if (targetMode === "file") {
+          filesToGenerate = targetFiles;
+        } else {
+          const fileMap = new Map(targetFiles.map((f) => [f.path, f]));
+          const candidates = gapReports
+            .filter((g) => g.untestedSymbols.length > 0)
+            .map((g) => fileMap.get(g.targetFile)!)
+            .filter(Boolean);
+
+          const effectiveLimit = noLimit
+            ? candidates.length
+            : limit ?? (targetMode === "all" ? 5 : candidates.length);
+          filesToGenerate = candidates.slice(0, effectiveLimit);
+        }
+
+        if (filesToGenerate.length === 0) {
+          const msg =
+            targetFiles.length === 0
+              ? `No eligible TypeScript/JavaScript source files found for --${targetMode}.`
+              : `No untested exported symbols found across ${targetFiles.length} file(s).`;
+          if (format === "json") {
+            log(JSON.stringify({ mode: targetMode, reports: [], message: msg }, null, 2));
+          } else {
+            log(msg);
+          }
+          return;
+        }
+
+        let normalizedOutPath: string | undefined;
+        if (options.out) {
+          const outAbs = resolve(repoRoot, options.out);
+          if (!isInsideDirectory(repoRoot, outAbs)) {
+            throw new Error(
+              `Output path "${options.out}" must be inside repository root "${repoRoot}".`
+            );
+          }
+          normalizedOutPath = relative(repoRoot, outAbs).replaceAll("\\", "/");
+        }
+
+        const {
+          provider,
+          model,
+          apiKey,
+          apiBaseUrl,
+          maxContextTokens,
+          timeoutMs
+        } = await resolveCliProviderSettings(options);
+
+        const resolvedProvider = await resolveProvider({
+          provider,
+          model,
+          apiKey,
+          apiBaseUrl,
+          numCtx: maxContextTokens,
+          timeoutMs
+        });
+
+        const existingTestPathSet = new Set(
+          existingTestFiles.map((tf) => tf.path.replaceAll("\\", "/").replace(/^\.\//, ""))
+        );
+        const reports: AutonomousTestReport[] = [];
+        const failures: Array<{ file: string; error: string }> = [];
+
+        for (let idx = 0; idx < filesToGenerate.length; idx++) {
+          const tf = filesToGenerate[idx];
+          if (format !== "json" && filesToGenerate.length > 1) {
+            log(
+              `\n[${idx + 1}/${filesToGenerate.length}] Generating tests for ${tf.path}...`
+            );
+          }
+
+          try {
+            const safeOutputPath =
+              normalizedOutPath ??
+              (options.write
+                ? await resolveNonClobberingTestPath(
+                    repoRoot,
+                    tf.path,
+                    existingTestPathSet,
+                    options.force
+                  )
+                : undefined);
+
+            const report = await runTestEngineer({
+              repositoryPath: repoRoot,
+              targetFile: tf,
+              existingTestFiles,
+              outputTestPath: safeOutputPath,
+              provider: resolvedProvider,
+              model,
+              maxContextTokens,
+              timeoutMs,
+              runInDocker: Boolean(options.run),
+              runMutations: Boolean(options.mutate),
+              withCoverage: Boolean(options.coverage),
+              onProgress:
+                format === "json" ? undefined : (message) => log(message)
+            });
+
+            if (options.write || options.out) {
+              if (report.executed && !report.runResult?.passed) {
+                if (format === "terminal") {
+                  log(
+                    `Skipped writing ${report.outputTestPath} because Docker tests did not pass.`
+                  );
+                }
+              } else {
+                const targetRelOut =
+                  safeOutputPath ?? report.outputTestPath;
+                const outAbs = resolve(repoRoot, targetRelOut);
+                await writeOutputFile(outAbs, report.testCode);
+                if (format === "terminal") {
+                  log(`Test file written to ${outAbs}`);
+                }
+              }
+            }
+
+            reports.push(report);
+          } catch (fileErr) {
+            const msg =
+              fileErr instanceof Error ? fileErr.message : String(fileErr);
+            if (targetMode === "file") {
+              throw fileErr;
+            }
+            failures.push({ file: tf.path, error: msg });
+            if (format === "terminal") {
+              error(`Error on ${tf.path}: ${msg}`);
+            }
+          }
+        }
+
+        if (format === "json") {
+          log(
+            JSON.stringify(
+              targetMode === "file"
+                ? reports[0]
+                : { mode: targetMode, reports, failures },
+              null,
+              2
+            )
+          );
+          if (failures.length > 0) {
+            setExitCode(1);
+          }
+          return;
+        }
+
+        for (const report of reports) {
+          log("========================================");
+          log(`Carrot Autonomous Test Engineer`);
+          log("========================================");
+          log(`Target     : ${report.targetFile}`);
+          log(`Test Path  : ${report.outputTestPath}`);
+          log(`Provider   : ${report.provider} (${report.model})`);
+          log(
+            `Untested   : ${report.gaps.untestedSymbols.length}/${report.gaps.exportedSymbols.length} exported symbol(s)`
+          );
+          if (report.executed && report.runResult) {
+            log(
+              `Docker Run : ${report.runResult.passed ? "PASSED" : "FAILED"} ` +
+                `(${report.runResult.passedTests}/${report.runResult.totalTests}, attempts=${report.attempts})`
+            );
+            if (!report.runResult.passed && report.diagnosis) {
+              log(`Diagnosis  : ${report.diagnosis.summary}`);
+            }
+            if (report.mutationResult) {
+              log(
+                `Mutations  : ${report.mutationResult.killedMutants}/${report.mutationResult.totalMutants} killed ` +
+                  `(${Math.round(report.mutationResult.mutationScore * 100)}%)`
+              );
+            }
+          } else {
+            log("Docker Run : skipped (pass --run to execute in Docker)");
+          }
+          if (!options.write && !options.out) {
+            log("");
+            log(report.testCode);
+          }
+        }
+
+        if (failures.length > 0) {
+          log("");
+          log(`Failed files (${failures.length}):`);
+          for (const f of failures) {
+            log(`- ${f.file}: ${f.error}`);
+          }
+          setExitCode(1);
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        error(`Error: ${message}`);
+        setExitCode(1);
+      }
+    });
+
   const configCmd = program
     .command("config")
     .description("Manage persistent Carrot settings (~/.carrot/config.json)");
@@ -345,13 +812,8 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
         if (options.apiKey !== undefined) {
           updates.apiKey = options.apiKey.trim();
           const detected = detectApiPresetFromKey(updates.apiKey);
-          if (detected) {
-            if (options.apiBaseUrl === undefined) {
-              updates.apiBaseUrl = detected.baseUrl;
-            }
-            if (options.apiModel === undefined) {
-              updates.apiModel = detected.defaultModel;
-            }
+          if (detected && options.apiBaseUrl === undefined) {
+            updates.apiBaseUrl = detected.baseUrl;
           }
         }
         if (options.apiBaseUrl !== undefined) {
