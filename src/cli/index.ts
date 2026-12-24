@@ -240,10 +240,19 @@ async function resolveNonClobberingTestPath(
 function getPackageVersion(): string {
   try {
     const req = createRequire(import.meta.url);
-    const pkg = req("../../package.json") as { version?: unknown };
-    return typeof pkg.version === "string" && pkg.version.trim()
-      ? pkg.version.trim()
-      : "1.0.0";
+    const pkg = req("../../package.json") as {
+      version?: unknown;
+      versionName?: unknown;
+    };
+    const ver =
+      typeof pkg.version === "string" && pkg.version.trim()
+        ? pkg.version.trim()
+        : "1.0.0";
+    const name =
+      typeof pkg.versionName === "string" && pkg.versionName.trim()
+        ? pkg.versionName.trim()
+        : "";
+    return name ? `${ver} (${name})` : ver;
   } catch {
     return "1.0.0";
   }
@@ -859,7 +868,7 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
 
         for (const report of reports) {
           log("========================================");
-          log(`Carrot Autonomous Test Engineer`);
+          log(`Carrot Autonomous Test Engineer v${getPackageVersion()}`);
           log("========================================");
           log(`Target     : ${cleanOut(report.targetFile)}`);
           log(`Test Path  : ${cleanOut(report.outputTestPath)}`);

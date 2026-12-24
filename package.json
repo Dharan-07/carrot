@@ -2,7 +2,8 @@
   "type": "module",
   "name": "@dharanisha/carrot",
   "version": "1.0.2",
-  "description": "Local-first AI code reviewer and autonomous Docker-isolated test engineer CLI",
+  "versionName": "RoadRunner ",
+  "description": "Keep your hands on the code—let the model handle the bugs, gaps, and tests.",
   "main": "dist/cli/index.js",
   "bin": {
     "carrot": "./dist/cli/index.js"

@@ -1,8 +1,48 @@
-# Carrot
+# Carrot — *RoadRunner * (`v1.0.x`)
 
-**Local AI Code Reviewer & Autonomous Test Engineer**
+[![npm version](https://img.shields.io/npm/v/@dharanisha/carrot)](https://www.npmjs.com/package/@dharanisha/carrot)
+[![CI](https://github.com/Dharan-07/carrot/actions/workflows/ci.yml/badge.svg)](https://github.com/Dharan-07/carrot/actions/workflows/ci.yml)
+[![License: ISC](https://img.shields.io/badge/License-ISC-blue.svg)](./LICENSE)
 
-Carrot combines deterministic repository analysis, Git diff/file collection, local or cloud LLM reasoning, Zod schema + evidence validation, and Docker-isolated test execution in a single TypeScript CLI.
+**Keep your hands on the code—let the model handle the bugs, gaps, and tests.**
+
+Carrot is a local-first AI code reviewer and Docker-isolated test engineer CLI that combines deterministic repository analysis, Git diff/file collection, local or cloud LLM reasoning, Zod schema + evidence validation, and `--network none` Docker test execution in a single TypeScript package.
+
+## Try in 1 Command (`npx`)
+
+```bash
+# Offline AST coverage gap audit (zero AI calls or API keys needed)
+npx @dharanisha/carrot test --all --gaps-only
+
+# Review uncommitted local changes vs HEAD (Ollama or API key)
+npx @dharanisha/carrot review --diff
+```
+
+## Why Carrot?
+
+- **Local or Cloud AI:** Run 100% locally via Ollama (`qwen2.5-coder:3b` / `7b` tuned for 4 GB VRAM) or connect your own API key (Gemini, OpenAI, Groq, OpenRouter, or custom OpenAI-compatible endpoints).
+- **Grounded Findings Only:** Zod schema validation + required source `evidence` quotes drop hallucinated files and duplicate noise.
+- **Safe Isolated Test Execution:** AI-generated tests never run on your host—they execute inside a `--network none`, `--cap-drop ALL`, read-only Alpine Docker container with automated failure diagnosis, repair loops, and mutation testing.
+- **Zero-LLM Coverage Audit:** `carrot test --all --gaps-only` parses your TS/JS AST locally and ranks untested exports in under a second.
+
+## Example Output
+
+```text
+========================================
+Carrot Code Review (DIFF)
+========================================
+Repository : /path/to/your-repo
+Provider   : ollama (qwen2.5-coder:3b)
+Files      : 3
+Findings   : 1
+Duration   : 2.14s
+Breakdown  : medium=1
+
+1. [MEDIUM] (bug) src/block/BlockValidator.js:32 - Block number zero is incorrectly treated as missing
+   Evidence   : if (!block.number) {
+   Issue      : Block number 0 evaluates to falsy in JavaScript, rejecting genesis blocks.
+   Suggestion : Check for undefined or null explicitly (block.number === undefined || block.number === null).
+```
 
 ## Requirements
 
@@ -86,7 +126,7 @@ Add an optional `.carrotrc.json` at your repository root for non-secret team def
 }
 ```
 
-> `apiKey` is intentionally ignored if placed inside `.carrotrc.json`.
+> `apiKey`, `apiBaseUrl`, and `ollamaBaseUrl` are intentionally ignored if placed inside `.carrotrc.json`.
 
 ## Architecture & Docs
 

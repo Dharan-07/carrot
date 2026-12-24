@@ -40,10 +40,20 @@ jobs:
       - name: Publish package to npm
         run: npm publish --provenance
 
+      - name: Read release version name
+        id: meta
+        run: |
+          VERSION_NAME=$(node -p "require('./package.json').versionName || ''")
+          echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+
       - name: Create GitHub Release
         run: |
+          TITLE="Carrot ${{ github.ref_name }}"
+          if [ -n "${{ steps.meta.outputs.name }}" ]; then
+            TITLE="Carrot ${{ github.ref_name }} (${{ steps.meta.outputs.name }})"
+          fi
           if ! gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
-            gh release create "${{ github.ref_name }}" --generate-notes
+            gh release create "${{ github.ref_name }}" --title "$TITLE" --generate-notes
           fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
