@@ -1,7 +1,7 @@
 {
   "type": "module",
   "name": "@dharanisha/carrot",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "versionName": "RoadRunner ",
   "description": "Keep your hands on the code—let the model handle the bugs, gaps, and tests.",
   "main": "dist/cli/index.js",
